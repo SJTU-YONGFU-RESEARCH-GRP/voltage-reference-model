@@ -4,7 +4,9 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776ab.svg)](https://www.python.org/downloads/)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue?logo=semver&logoColor=white)](https://github.com/SJTU-YONGFU-RESEARCH-GRP/voltage-reference-model)
 
-Configurable **voltage reference** behavioral models with Python, ngspice, and Spectre, following the same multi-engine layout as sibling circuit-model packages.
+**voltage-reference-model** provides a configurable **voltage reference** (bandgap / VREF) behavioral macromodel with matching testbenches in Python, ngspice, and Cadence Spectre. One unified equation set—nominal output, temperature coefficient, line and load regulation, PSRR, output noise, enable startup, and dropout—drives all three engines so you can sweep the same corners without rebuilding transistor-level schematics.
+
+Each engine implements the macromodel documented in [docs/MODEL.md](docs/MODEL.md). Batch scripts run seven standard benches, write CSV/SVG artifacts and `vref_metrics.json` under `outputs/`, and `scripts/compare_engines.py` checks cross-engine agreement against the Python reference. The installable `vref-model` package exposes the same configuration and simulation API used by the CLI benches.
 
 **Repository:** [SJTU-YONGFU-RESEARCH-GRP/voltage-reference-model](https://github.com/SJTU-YONGFU-RESEARCH-GRP/voltage-reference-model)
 
@@ -20,7 +22,7 @@ Configurable **voltage reference** behavioral models with Python, ngspice, and S
 | **Macromodel** | Nominal Vref + TC + line/load regulation + PSRR + noise + startup + dropout |
 | **Engines** | `python` (full), `ngspice` (behavioral SPICE), `spectre` (Verilog-A) |
 | **Benches** | Temperature, line reg, load reg, PSRR, noise, startup, dropout |
-| **Cosim** | Impaired VREF into adc-model, dac-model, comparator-model |
+| **Cosim** | Optional impaired-VREF co-simulation scripts (see [docs/COSIM.md](docs/COSIM.md)) |
 
 ## Table of contents
 
@@ -30,7 +32,7 @@ Configurable **voltage reference** behavioral models with Python, ngspice, and S
   - [Set up the environment](#set-up-the-environment)
   - [Run a single bench](#run-a-single-bench)
   - [Run all benches and compare engines](#run-all-benches-and-compare-engines)
-  - [Co-simulation with sibling models](#co-simulation-with-sibling-models)
+  - [Co-simulation](#co-simulation)
 - [Python API](#python-api)
 - [CLI and script reference](#cli-and-script-reference)
 - [Evaluation and baselines](#evaluation-and-baselines)
@@ -47,7 +49,7 @@ Configurable **voltage reference** behavioral models with Python, ngspice, and S
 - **Optional simulators** (for `ngspice` / `spectre` engines):
   - [ngspice](http://ngspice.sourceforge.net/) on `PATH`
   - Cadence Spectre on `PATH`, or `/eda/cadence/SPECTRE241/tools/bin/spectre`
-- **Co-simulation** (optional): sibling repos `adc-model`, `dac-model`, and `comparator-model` under `CIRCUIT_MODEL_ROOT` (defaults to the parent of this repository)
+- **Co-simulation** (optional): external model packages under `CIRCUIT_MODEL_ROOT` (see [docs/COSIM.md](docs/COSIM.md))
 
 ## Installation
 
@@ -112,9 +114,9 @@ This runs seven benches for each available engine under `outputs/{python,ngspice
 - `outputs/REPORT.md` — per-engine figures and metrics index
 - `outputs/COMPARE_REPORT.md` — cross-engine spread vs the Python reference (2% relative tolerance by default)
 
-### Co-simulation with sibling models
+### Co-simulation
 
-Requires sibling packages on `PYTHONPATH` (see [docs/COSIM.md](docs/COSIM.md)):
+Requires optional external packages on `PYTHONPATH` (see [docs/COSIM.md](docs/COSIM.md)):
 
 ```bash
 # ADC static with impaired bandgap reference
@@ -129,7 +131,7 @@ python scripts/cosim/run_comparator_vref_cosim.py --tc1-ppm-per-c 50
 
 | Variable | Purpose |
 | --- | --- |
-| `CIRCUIT_MODEL_ROOT` | Parent directory containing `adc-model/`, `dac-model/`, `comparator-model/` |
+| `CIRCUIT_MODEL_ROOT` | Root directory for optional co-simulation model packages |
 | `LM_LICENSE_FILE` | Spectre license file (auto-set from `/eda/cadence/license.dat` when present) |
 
 ## Python API
@@ -216,19 +218,19 @@ voltage-reference-model/
 ├── docs/                      # MODEL.md, bench_spec.md, COSIM.md, golden_metrics.yaml
 ├── veriloga/
 │   └── configurable_vref.va   # Spectre Verilog-A macromodel
-├── src/vref_model/              # Python package (core, benches, engines, cosim)
+├── src/vref_model/            # Python package (core, benches, engines, cosim)
 ├── scripts/
 │   ├── install_python.sh
-│   ├── run_*.py                 # Per-bench CLIs
+│   ├── run_*.py               # Per-bench CLIs
 │   ├── run_all_simulations.sh
 │   ├── compare_engines.py
 │   ├── write_engine_report.py
-│   └── cosim/                   # adc / dac / comparator integration
+│   └── cosim/                 # adc / dac / comparator integration
 ├── testbench/
 │   ├── ngspice/README.md
 │   └── spectre/README.md
-├── outputs/                     # Generated CSV, SVG, REPORT.md (checked in for reference)
-└── tests/                       # pytest suite
+├── outputs/                   # Generated CSV, SVG, REPORT.md (checked in for reference)
+└── tests/                     # pytest suite
 ```
 
 ## Development
@@ -245,7 +247,7 @@ Test modules: `test_core.py`, `test_benches.py`, `test_engines.py`, `test_cosim.
 
 - [docs/MODEL.md](docs/MODEL.md) — unified macromodel equations and Python API
 - [docs/bench_spec.md](docs/bench_spec.md) — bench definitions and metrics schema
-- [docs/COSIM.md](docs/COSIM.md) — adc-model / dac-model / comparator-model integration
+- [docs/COSIM.md](docs/COSIM.md) — optional co-simulation integration
 - [testbench/ngspice/README.md](testbench/ngspice/README.md) — ngspice netlist rendering
 - [testbench/spectre/README.md](testbench/spectre/README.md) — Spectre Verilog-A usage
 
