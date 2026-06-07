@@ -1,0 +1,43 @@
+{
+  "temp": {
+    "vout_at_t0_v": 1.025024,
+    "tc1_measured_v_per_c": 1.0239999999994396e-05,
+    "tc2_measured_v_per_c2": 1.263799979506401e-19,
+    "peak_error_v": 0.0020479999999998277,
+    "source": "spectre"
+  },
+  "line": {
+    "line_reg_v_per_v": 0.00010000000000040838,
+    "vout_at_vdd_nom_v": 1.025024,
+    "source": "spectre"
+  },
+  "load": {
+    "load_reg_v_per_a": 0.49999999999998934,
+    "r_out_ohm": 0.5,
+    "source": "spectre"
+  },
+  "psrr": {
+    "psrr_dc_db": 80.00043427276863,
+    "psrr_1khz_db": 100.04321373782643,
+    "line_pole_hz": 100.0,
+    "source": "spectre"
+  },
+  "noise": {
+    "en_white_v_per_sqrt_hz": 1e-08,
+    "en_flicker_1hz_v_per_sqrt_hz": 1.0000000000000001e-07,
+    "flicker_corner_hz": 100.0,
+    "integrated_noise_v": 3.1625345990391546e-05,
+    "source": "spectre"
+  },
+  "startup": {
+    "t_settle_s": 0.0003431715857928965,
+    "overshoot_v": 0.0,
+    "vout_final_v": 1.024977463982395,
+    "source": "spectre"
+  },
+  "dropout": {
+    "dropout_v": 0.9,
+    "vdd_min_v": 1.5,
+    "source": "spectre"
+  }
+}

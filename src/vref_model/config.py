@@ -1,0 +1,149 @@
+"""Configuration dataclasses for voltage reference macromodels."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import Enum
+
+
+class RailMode(str, Enum):
+    """Reference output rail configuration."""
+
+    SINGLE = "single"
+    DUAL = "dual"
+
+
+@dataclass(frozen=True)
+class BenchSweepConfig:
+    """Default sweep ranges for characterization benches."""
+
+    temp_start_c: float = -40.0
+    temp_stop_c: float = 125.0
+    temp_points: int = 51
+    vdd_scale_start: float = 0.9
+    vdd_scale_stop: float = 1.1
+    vdd_points: int = 51
+    vdd_dropout_start_scale: float = 0.5
+    vdd_dropout_stop_scale: float = 1.05
+    vdd_dropout_points: int = 80
+    i_load_max_a: float = 10e-3
+    i_load_points: int = 51
+    f_start_hz: float = 1.0
+    f_stop_hz: float = 10.0e6
+    points_per_decade: int = 10
+    startup_duration_s: float = 500e-6
+    startup_points: int = 2000
+    settle_epsilon_frac: float = 0.001
+
+    @property
+    def num_decades(self) -> float:
+        """Return number of frequency decades in the sweep."""
+        if self.f_start_hz <= 0.0 or self.f_stop_hz <= 0.0:
+            return 0.0
+        return math.log10(self.f_stop_hz / self.f_start_hz)
+
+
+@dataclass(frozen=True)
+class VrefNoiseConfig:
+    """Output-referred noise parameters."""
+
+    en_white_v_per_sqrt_hz: float = 10.0e-9
+    en_flicker_1hz_v_per_sqrt_hz: float = 100.0e-9
+    en_flicker_ef: float = 1.0
+    enable_noise: bool = True
+    noise_seed: int = 1
+
+    @property
+    def enabled(self) -> bool:
+        """Return True when any noise mechanism is active."""
+        return self.enable_noise and (
+            self.en_white_v_per_sqrt_hz > 0.0 or self.en_flicker_1hz_v_per_sqrt_hz > 0.0
+        )
+
+
+@dataclass(frozen=True)
+class VrefConfig:
+    """Unified voltage reference macromodel configuration.
+
+    Attributes:
+        v_nom_v: Nominal output voltage at reference conditions (V).
+        vdd_nom_v: Nominal supply voltage (V).
+        vss_v: Negative supply / ground (V).
+        t0_c: Reference temperature for TC (°C).
+        offset_frac: Initial accuracy residual as a fraction of ``v_nom_v``.
+        tc1_ppm_per_c: Linear temperature coefficient (ppm/°C).
+        tc2_v_per_c2: Quadratic temperature coefficient (V/°C²).
+        line_reg_v_per_v: DC line regulation (ΔVout/ΔVdd) at ``vdd_nom_v``.
+        load_reg_v_per_a: DC load regulation (ΔVout/ΔIload) (V/A).
+        psrr_dc_db: DC power-supply rejection ratio (dB).
+        line_pole_hz: Line-regulation / PSRR pole (Hz).
+        r_out_ohm: Small-signal output resistance (Ω).
+        load_pole_hz: Output impedance pole (Hz).
+        vdd_min_v: Minimum supply before dropout behavior.
+        v_headroom_v: Headroom below ``vdd`` in dropout region (V).
+        tau_start_s: Startup time constant (s).
+        v_init_v: Output voltage at t=0 before enable (V).
+        rail_mode: Single positive output or dual-rail (voutp/voutn).
+        rail_mismatch_frac: Dual-rail span mismatch fraction.
+        sweep: Bench sweep defaults.
+        noise: Output noise configuration.
+    """
+
+    v_nom_v: float = 1.024
+    vdd_nom_v: float = 1.8
+    vss_v: float = 0.0
+    t0_c: float = 25.0
+    offset_frac: float = 0.001
+    tc1_ppm_per_c: float = 10.0
+    tc2_v_per_c2: float = 0.0
+    line_reg_v_per_v: float = 1.0e-4
+    load_reg_v_per_a: float = 0.5
+    psrr_dc_db: float = 80.0
+    line_pole_hz: float = 100.0
+    r_out_ohm: float = 0.5
+    load_pole_hz: float = 1.0e6
+    vdd_min_v: float = 1.5
+    v_headroom_v: float = 0.3
+    tau_start_s: float = 50.0e-6
+    v_init_v: float = 0.0
+    rail_mode: RailMode = RailMode.SINGLE
+    rail_mismatch_frac: float = 0.0
+    sweep: BenchSweepConfig = BenchSweepConfig()
+    noise: VrefNoiseConfig = VrefNoiseConfig()
+
+    def __post_init__(self) -> None:
+        if self.v_nom_v <= 0.0:
+            msg = "v_nom_v must be positive"
+            raise ValueError(msg)
+        if self.vdd_nom_v <= self.vss_v:
+            msg = "vdd_nom_v must exceed vss_v"
+            raise ValueError(msg)
+
+    @property
+    def tc1_v_per_c(self) -> float:
+        """Linear TC in V/°C derived from ppm/°C."""
+        return self.v_nom_v * self.tc1_ppm_per_c * 1.0e-6
+
+    @property
+    def line_reg_linear(self) -> float:
+        """Small-signal line regulation factor (V/V)."""
+        return self.line_reg_v_per_v
+
+    @property
+    def psrr_linear(self) -> float:
+        """DC supply feedthrough linear gain (V/V)."""
+        return 10.0 ** (-self.psrr_dc_db / 20.0)
+
+    @property
+    def v_nom_trimmed_v(self) -> float:
+        """Nominal output including initial accuracy offset."""
+        return self.v_nom_v * (1.0 + self.offset_frac)
+
+    def effective_r_out_ohm(self) -> float:
+        """Return output resistance, preferring explicit ``r_out_ohm`` or load reg."""
+        if self.r_out_ohm > 0.0:
+            return self.r_out_ohm
+        if self.load_reg_v_per_a > 0.0:
+            return self.load_reg_v_per_a
+        return 0.5

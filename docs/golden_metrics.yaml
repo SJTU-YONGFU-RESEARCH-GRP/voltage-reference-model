@@ -1,0 +1,16 @@
+# Optional golden reference targets for compare_engines.py (documentation only)
+
+temp:
+  vout_at_t0_v: 1.025
+line:
+  line_reg_v_per_v: 0.0001
+load:
+  load_reg_v_per_a: 0.5
+psrr:
+  psrr_dc_db: 80.0
+noise:
+  flicker_corner_hz: 100.0
+startup:
+  t_settle_s: 0.00015
+dropout:
+  dropout_v: 1.5

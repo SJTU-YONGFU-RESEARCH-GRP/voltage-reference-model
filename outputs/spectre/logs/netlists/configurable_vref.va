@@ -1,0 +1,103 @@
+// Configurable voltage reference — unified behavioral macromodel.
+//
+// DC: Vout = Vnom*(1+offset) + TC1*(T-T0) + TC2*(T-T0)^2
+//              + line_reg*(Vdd-Vdd_nom) + load_reg*Iload
+// Dropout: when Vdd < VDD_MIN_V, Vout = min(Vout_dc, Vdd - V_HEADROOM_V)
+// Startup: exponential approach with TAU_START_S
+// PSRR: laplace_nd line feedthrough with LINE_POLE_HZ
+
+`include "constants.vams"
+`include "disciplines.vams"
+
+(* instance_parameter_list = {V_NOM_V, OFFSET_FRAC, TC1_PPM_PER_C, TC2_V_PER_C2, T0_C,
+    LINE_REG_V_PER_V, LOAD_REG_V_PER_A, PSRR_DC_DB, LINE_POLE_HZ, R_OUT_OHM, LOAD_POLE_HZ,
+    VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V, TAU_START_S, V_INIT_V,
+    EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF, ENABLE_NOISE} *)
+module configurable_vref(vout, vdd, vss, en);
+
+    input vdd, vss, en;
+    electrical vdd, vss, en;
+    output vout;
+    electrical vout;
+
+    parameter real V_NOM_V = 1.024;
+    parameter real OFFSET_FRAC = 0.001;
+    parameter real TC1_PPM_PER_C = 10.0;
+    parameter real TC2_V_PER_C2 = 0.0;
+    parameter real T0_C = 25.0;
+    parameter real LINE_REG_V_PER_V = 1.0e-4;
+    parameter real LOAD_REG_V_PER_A = 0.5;
+    parameter real PSRR_DC_DB = 80.0;
+    parameter real LINE_POLE_HZ = 100.0;
+    parameter real R_OUT_OHM = 0.5;
+    parameter real LOAD_POLE_HZ = 1.0e6;
+    parameter real VDD_NOM_V = 1.8;
+    parameter real VDD_MIN_V = 1.5;
+    parameter real V_HEADROOM_V = 0.3;
+    parameter real TAU_START_S = 50.0e-6;
+    parameter real V_INIT_V = 0.0;
+    parameter real EN_WHITE_V_PER_SQRT_HZ = 10.0e-9;
+    parameter real EN_FLICKER_1HZ_V_PER_SQRT_HZ = 100.0e-9;
+    parameter real EN_FLICKER_EF = 1.0;
+    parameter real ENABLE_NOISE = 0.0;
+
+    real v_nom_trim;
+    real tc1_v_per_c;
+    real delta_t;
+    real v_dc;
+    real v_limited;
+    real iload;
+    real alpha;
+    real v_startup;
+    real psrr_linear;
+    real wp_line;
+    real v_line;
+    real ps_numer[0:1];
+    real ps_denom[0:1];
+
+    analog begin
+        v_nom_trim = V_NOM_V * (1.0 + OFFSET_FRAC);
+        tc1_v_per_c = V_NOM_V * TC1_PPM_PER_C * 1.0e-6;
+        delta_t = $temperature - T0_C;
+        iload = I(vout);
+
+        v_dc = v_nom_trim
+             + tc1_v_per_c * delta_t
+             + TC2_V_PER_C2 * delta_t * delta_t
+             + LINE_REG_V_PER_V * (V(vdd) - VDD_NOM_V)
+             - LOAD_REG_V_PER_A * iload;
+
+        if (V(vdd) < VDD_MIN_V)
+            v_limited = min(v_dc, V(vdd) - V_HEADROOM_V);
+        else
+            v_limited = v_dc;
+
+        if (V(en) > 0.5)
+            alpha = 1.0 - exp(-$abstime / max(TAU_START_S, 1.0e-30));
+        else
+            alpha = 0.0;
+
+        v_startup = v_limited * alpha + V_INIT_V * (1.0 - alpha);
+
+        psrr_linear = pow(10.0, -PSRR_DC_DB / 20.0);
+        if (psrr_linear < 1.0e-30)
+            psrr_linear = 1.0e-30;
+        wp_line = 2.0 * `M_PI * max(LINE_POLE_HZ, 1.0e-30);
+        ps_numer[0] = psrr_linear * wp_line;
+        ps_numer[1] = 0.0;
+        ps_denom[0] = wp_line;
+        ps_denom[1] = 1.0;
+        v_line = laplace_nd(V(vdd) - VDD_NOM_V, ps_numer, ps_denom);
+
+        V(vout) <+ v_startup + v_line;
+
+        if (ENABLE_NOISE > 0.5) begin
+            I(vout) <+ white_noise(EN_WHITE_V_PER_SQRT_HZ * EN_WHITE_V_PER_SQRT_HZ, "thermal");
+            I(vout) <+ flicker_noise(
+                EN_FLICKER_1HZ_V_PER_SQRT_HZ * EN_FLICKER_1HZ_V_PER_SQRT_HZ,
+                EN_FLICKER_EF,
+                "flicker"
+            );
+        end
+    end
+endmodule

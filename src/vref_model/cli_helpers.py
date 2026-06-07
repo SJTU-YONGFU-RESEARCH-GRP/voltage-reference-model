@@ -1,0 +1,129 @@
+"""Shared CLI helpers for vref-model bench scripts."""
+
+from __future__ import annotations
+
+import argparse
+
+from vref_model.config import BenchSweepConfig, RailMode, VrefConfig, VrefNoiseConfig
+
+
+def add_vref_args(parser: argparse.ArgumentParser) -> None:
+    """Register core reference configuration arguments."""
+    parser.add_argument("--v-nom-v", type=float, default=1.024, help="Nominal output (V).")
+    parser.add_argument("--vdd-nom-v", type=float, default=1.8, help="Nominal supply (V).")
+    parser.add_argument("--vss-v", type=float, default=0.0, help="Negative supply (V).")
+    parser.add_argument("--t0-c", type=float, default=25.0, help="Reference temperature (°C).")
+    parser.add_argument("--offset-frac", type=float, default=0.001, help="Initial accuracy fraction.")
+    parser.add_argument("--tc1-ppm-per-c", type=float, default=10.0, help="Linear TC (ppm/°C).")
+    parser.add_argument("--tc2-v-per-c2", type=float, default=0.0, help="Quadratic TC (V/°C²).")
+    parser.add_argument("--line-reg-v-per-v", type=float, default=1.0e-4, help="Line regulation (V/V).")
+    parser.add_argument("--load-reg-v-per-a", type=float, default=0.5, help="Load regulation (V/A).")
+    parser.add_argument("--psrr-dc-db", type=float, default=80.0, help="DC PSRR (dB).")
+    parser.add_argument("--line-pole-hz", type=float, default=100.0, help="Line/PSRR pole (Hz).")
+    parser.add_argument("--r-out-ohm", type=float, default=0.5, help="Output resistance (Ω).")
+    parser.add_argument("--load-pole-hz", type=float, default=1.0e6, help="Output impedance pole (Hz).")
+    parser.add_argument("--vdd-min-v", type=float, default=1.5, help="Dropout supply threshold (V).")
+    parser.add_argument("--v-headroom-v", type=float, default=0.3, help="Dropout headroom (V).")
+    parser.add_argument("--tau-start-s", type=float, default=50e-6, help="Startup time constant (s).")
+    parser.add_argument("--v-init-v", type=float, default=0.0, help="Initial output before enable (V).")
+    parser.add_argument(
+        "--rail-mode",
+        type=str,
+        default="single",
+        choices=[m.value for m in RailMode],
+        help="Output rail mode (single, dual).",
+    )
+    parser.add_argument(
+        "--rail-mismatch-frac",
+        type=float,
+        default=0.0,
+        help="Dual-rail span mismatch fraction.",
+    )
+
+
+def add_noise_args(parser: argparse.ArgumentParser) -> None:
+    """Register noise configuration arguments."""
+    parser.add_argument(
+        "--ideal",
+        action="store_true",
+        help="Disable all impairments including noise.",
+    )
+    parser.add_argument(
+        "--en-white-nv-per-sqrt-hz",
+        type=float,
+        default=10.0,
+        dest="en_white_nv_per_sqrt_hz",
+        help="White noise density (nV/√Hz).",
+    )
+    parser.add_argument(
+        "--en-flicker-1hz-nv-per-sqrt-hz",
+        type=float,
+        default=100.0,
+        dest="en_flicker_1hz_nv_per_sqrt_hz",
+        help="Flicker density at 1 Hz (nV/√Hz).",
+    )
+    parser.add_argument("--en-flicker-ef", type=float, default=1.0, help="Flicker exponent EF.")
+    parser.add_argument("--noise-seed", type=int, default=1, help="RNG seed for noise overlays.")
+
+
+def add_simulator_args(parser: argparse.ArgumentParser) -> None:
+    """Register simulator selection."""
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--simulator",
+        choices=("python", "ngspice", "spectre"),
+        default="python",
+        help="Simulation engine (default: python).",
+    )
+
+
+def add_output_args(parser: argparse.ArgumentParser) -> None:
+    """Register output directory argument."""
+    parser.add_argument(
+        "--output-dir",
+        type=str,
+        default="outputs/python",
+        help="Directory for CSV/SVG/JSON artifacts.",
+    )
+
+
+def build_vref_config(args: argparse.Namespace) -> VrefConfig:
+    """Build :class:`VrefConfig` from parsed CLI arguments."""
+    ideal = getattr(args, "ideal", False)
+    noise = VrefNoiseConfig(
+        en_white_v_per_sqrt_hz=0.0 if ideal else args.en_white_nv_per_sqrt_hz * 1e-9,
+        en_flicker_1hz_v_per_sqrt_hz=0.0 if ideal else args.en_flicker_1hz_nv_per_sqrt_hz * 1e-9,
+        en_flicker_ef=args.en_flicker_ef,
+        enable_noise=not ideal,
+        noise_seed=args.noise_seed,
+    )
+    return VrefConfig(
+        v_nom_v=args.v_nom_v,
+        vdd_nom_v=args.vdd_nom_v,
+        vss_v=args.vss_v,
+        t0_c=args.t0_c,
+        offset_frac=0.0 if ideal else args.offset_frac,
+        tc1_ppm_per_c=0.0 if ideal else args.tc1_ppm_per_c,
+        tc2_v_per_c2=0.0 if ideal else args.tc2_v_per_c2,
+        line_reg_v_per_v=0.0 if ideal else args.line_reg_v_per_v,
+        load_reg_v_per_a=0.0 if ideal else args.load_reg_v_per_a,
+        psrr_dc_db=200.0 if ideal else args.psrr_dc_db,
+        line_pole_hz=args.line_pole_hz,
+        r_out_ohm=args.r_out_ohm,
+        load_pole_hz=args.load_pole_hz,
+        vdd_min_v=args.vdd_min_v,
+        v_headroom_v=args.v_headroom_v,
+        tau_start_s=args.tau_start_s,
+        v_init_v=args.v_init_v,
+        rail_mode=RailMode(args.rail_mode),
+        rail_mismatch_frac=0.0 if ideal else args.rail_mismatch_frac,
+        noise=noise,
+    )
+
+
+def resolve_engine_label(simulator: str) -> str:
+    """Return a human-readable engine label."""
+    return {"python": "Python macromodel", "ngspice": "ngspice", "spectre": "Cadence Spectre"}.get(
+        simulator,
+        simulator,
+    )

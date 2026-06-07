@@ -1,0 +1,35 @@
+* configurable_vref ngspice DC sweep (dropout)
+.param V_NOM=1.025024
+.param TC1=1.024e-05
+.param TC2=0
+.param T0=25
+.param LINE_REG=0.0001
+.param LOAD_REG=0.5
+.param VDD_NOM=1.8
+.param VDD_MIN=1.5
+.param VHEAD=0.3
+Vdd vdd 0 dc 1.8
+Iload 0 vout dc 0
+Bvout vout 0 V={ (
++  V_NOM
++  TC1*(temp-T0)
++  TC2*(temp-T0)*(temp-T0)
++  LINE_REG*(V(vdd)-VDD_NOM)
++  -LOAD_REG*(I(Vload))
++  ) * (
++  (V(vdd) >= VDD_MIN) ? 1 : 0
++  ) + (
++  (V(vdd) < VDD_MIN) ? min(
++    V_NOM+TC1*(temp-T0)+TC2*(temp-T0)*(temp-T0)+LINE_REG*(V(vdd)-VDD_NOM)-LOAD_REG*(I(Vload)),
++    V(vdd)-VHEAD
++  ) : 0
++  ) }
+Vload vout 0 dc 0
+.temp 25
+.dc vdd 0.9 1.89 0.0125316455696
+.control
+  set wr_singlescale
+  wrdata vref_dc.wrdata {temp} {V(vdd)} {I(Vload)} vout
+  quit
+.endc
+.end
