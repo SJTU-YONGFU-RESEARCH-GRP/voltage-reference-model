@@ -1,7 +1,7 @@
 # voltage-reference-model — Python macromodel
 
 - **Engine:** `python`
-- **Generated:** 2026-06-07 09:12:04 UTC
+- **Generated:** 2026-06-07 09:36:12 UTC
 - **Output directory:** `python/`
 
 ## Bench reports
@@ -53,7 +53,7 @@
 | `peak_error_v` | 0.002048 |
 | `source` | python |
 | `tc1_measured_v_per_c` | 1.024e-05 |
-| `tc2_measured_v_per_c2` | 1.2638e-19 |
+| `tc2_measured_v_per_c2` | 0 |
 | `vout_at_t0_v` | 1.02502 |
 
 ### Line

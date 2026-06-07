@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from vref_model.config import VrefConfig
+from vref_model.nonlinearity import VERILOGA_MAX_LINE_ORDER, VERILOGA_MAX_LOAD_ORDER, VERILOGA_MAX_TEMP_ORDER
 from vref_model.dropout import DropoutResult, simulate_dropout
 from vref_model.io import package_root
 from vref_model.line_reg import LineRegResult, simulate_line_reg
@@ -37,15 +38,60 @@ def _format_value(value: float) -> str:
     return f"{value:.12g}"
 
 
+def _poly_param_lines(
+    prefix: str,
+    unit: str,
+    *,
+    quad: float,
+    poly: tuple[float, ...],
+    max_order: int,
+) -> str:
+    """Render Spectre polynomial parameter lines for orders 2 through ``max_order``."""
+    lines = [f"+ {prefix}2_v_per_{unit}2={_format_value(quad)}"]
+    for order in range(3, max_order + 1):
+        idx = order - 3
+        value = poly[idx] if idx < len(poly) else 0.0
+        lines.append(f"+ {prefix}{order}_v_per_{unit}{order}={_format_value(value)}")
+    return "\n".join(lines)
+
+
+def _tc_poly_param_lines(cfg: VrefConfig) -> str:
+    """Render Spectre TC3..TC6 parameter lines from config."""
+    lines: list[str] = []
+    for order in range(3, VERILOGA_MAX_TEMP_ORDER + 1):
+        idx = order - 3
+        value = cfg.tc_poly_v[idx] if idx < len(cfg.tc_poly_v) else 0.0
+        lines.append(f"+ tc{order}_v_per_c{order}={_format_value(value)}")
+    return "\n".join(lines)
+
+
 def render_spectre_include(cfg: VrefConfig) -> str:
     """Render Spectre parameter include block for configurable_vref."""
+    tc_poly_block = _tc_poly_param_lines(cfg)
+    line_poly_block = _poly_param_lines(
+        "line",
+        "v",
+        quad=cfg.line_reg2_v_per_v2,
+        poly=cfg.line_reg_poly_v,
+        max_order=VERILOGA_MAX_LINE_ORDER,
+    )
+    load_poly_block = _poly_param_lines(
+        "load",
+        "a",
+        quad=cfg.load_reg2_v_per_a2,
+        poly=cfg.load_reg_poly_v,
+        max_order=VERILOGA_MAX_LOAD_ORDER,
+    )
     return f"""parameters v_nom_v={_format_value(cfg.v_nom_v)}
 + offset_frac={_format_value(cfg.offset_frac)}
 + tc1_ppm_per_c={_format_value(cfg.tc1_ppm_per_c)}
 + tc2_v_per_c2={_format_value(cfg.tc2_v_per_c2)}
+{tc_poly_block}
 + t0_c={_format_value(cfg.t0_c)}
 + line_reg_v_per_v={_format_value(cfg.line_reg_v_per_v)}
+{line_poly_block}
 + load_reg_v_per_a={_format_value(cfg.load_reg_v_per_a)}
+{load_poly_block}
 + psrr_dc_db={_format_value(cfg.psrr_dc_db)}
 + line_pole_hz={_format_value(cfg.line_pole_hz)}
 + r_out_ohm={_format_value(cfg.effective_r_out_ohm())}

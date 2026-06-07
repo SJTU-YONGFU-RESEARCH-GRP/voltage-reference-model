@@ -7,6 +7,13 @@ import argparse
 from vref_model.config import BenchSweepConfig, RailMode, VrefConfig, VrefNoiseConfig
 
 
+def _parse_poly_arg(value: str | None) -> tuple[float, ...]:
+    """Parse comma-separated polynomial coefficients from CLI."""
+    if value is None or value.strip() == "":
+        return ()
+    return tuple(float(part.strip()) for part in value.split(",") if part.strip())
+
+
 def add_vref_args(parser: argparse.ArgumentParser) -> None:
     """Register core reference configuration arguments."""
     parser.add_argument("--v-nom-v", type=float, default=1.024, help="Nominal output (V).")
@@ -16,8 +23,28 @@ def add_vref_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--offset-frac", type=float, default=0.001, help="Initial accuracy fraction.")
     parser.add_argument("--tc1-ppm-per-c", type=float, default=10.0, help="Linear TC (ppm/°C).")
     parser.add_argument("--tc2-v-per-c2", type=float, default=0.0, help="Quadratic TC (V/°C²).")
+    parser.add_argument(
+        "--tc-poly-v",
+        type=str,
+        default="",
+        help="Higher-order TC coefficients from order 3 upward, comma-separated (V/°C³, V/°C⁴, ...).",
+    )
     parser.add_argument("--line-reg-v-per-v", type=float, default=1.0e-4, help="Line regulation (V/V).")
+    parser.add_argument("--line-reg2-v-per-v2", type=float, default=0.0, help="Quadratic line regulation (V/V²).")
+    parser.add_argument(
+        "--line-reg-poly-v",
+        type=str,
+        default="",
+        help="Higher-order line coefficients from order 3 upward, comma-separated (V/V³, V/V⁴, ...).",
+    )
     parser.add_argument("--load-reg-v-per-a", type=float, default=0.5, help="Load regulation (V/A).")
+    parser.add_argument("--load-reg2-v-per-a2", type=float, default=0.0, help="Quadratic load regulation (V/A²).")
+    parser.add_argument(
+        "--load-reg-poly-v",
+        type=str,
+        default="",
+        help="Higher-order load coefficients from order 3 upward, comma-separated (V/A³, V/A⁴, ...).",
+    )
     parser.add_argument("--psrr-dc-db", type=float, default=80.0, help="DC PSRR (dB).")
     parser.add_argument("--line-pole-hz", type=float, default=100.0, help="Line/PSRR pole (Hz).")
     parser.add_argument("--r-out-ohm", type=float, default=0.5, help="Output resistance (Ω).")
@@ -105,8 +132,13 @@ def build_vref_config(args: argparse.Namespace) -> VrefConfig:
         offset_frac=0.0 if ideal else args.offset_frac,
         tc1_ppm_per_c=0.0 if ideal else args.tc1_ppm_per_c,
         tc2_v_per_c2=0.0 if ideal else args.tc2_v_per_c2,
+        tc_poly_v=() if ideal else _parse_poly_arg(args.tc_poly_v),
         line_reg_v_per_v=0.0 if ideal else args.line_reg_v_per_v,
+        line_reg2_v_per_v2=0.0 if ideal else args.line_reg2_v_per_v2,
+        line_reg_poly_v=() if ideal else _parse_poly_arg(args.line_reg_poly_v),
         load_reg_v_per_a=0.0 if ideal else args.load_reg_v_per_a,
+        load_reg2_v_per_a2=0.0 if ideal else args.load_reg2_v_per_a2,
+        load_reg_poly_v=() if ideal else _parse_poly_arg(args.load_reg_poly_v),
         psrr_dc_db=200.0 if ideal else args.psrr_dc_db,
         line_pole_hz=args.line_pole_hz,
         r_out_ohm=args.r_out_ohm,

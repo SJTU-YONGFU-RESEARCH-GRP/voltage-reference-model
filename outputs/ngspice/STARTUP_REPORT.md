@@ -1,6 +1,6 @@
 # Startup Transient
 
-- **Generated:** 2026-06-07 09:12:12 UTC
+- **Generated:** 2026-06-07 09:36:18 UTC
 - **Engine:** ngspice
 
 ## Metrics

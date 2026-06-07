@@ -1,7 +1,7 @@
 // Configurable voltage reference — unified behavioral macromodel.
 //
-// DC: Vout = Vnom*(1+offset) + TC1*(T-T0) + TC2*(T-T0)^2
-//              + line_reg*(Vdd-Vdd_nom) + load_reg*Iload
+// DC: Vout = Vnom*(1+offset) + sum_k TC_k*(T-T0)^k
+//              + sum_k LINE_k*(Vdd-Vdd_nom)^k - sum_k LOAD_k*Iload^k
 // Dropout: when Vdd < VDD_MIN_V, Vout = min(Vout_dc, Vdd - V_HEADROOM_V)
 // Startup: exponential approach with TAU_START_S
 // PSRR: laplace_nd line feedthrough with LINE_POLE_HZ
@@ -9,8 +9,12 @@
 `include "constants.vams"
 `include "disciplines.vams"
 
-(* instance_parameter_list = {V_NOM_V, OFFSET_FRAC, TC1_PPM_PER_C, TC2_V_PER_C2, T0_C,
-    LINE_REG_V_PER_V, LOAD_REG_V_PER_A, PSRR_DC_DB, LINE_POLE_HZ, R_OUT_OHM, LOAD_POLE_HZ,
+(* instance_parameter_list = {V_NOM_V, OFFSET_FRAC, TC1_PPM_PER_C, TC2_V_PER_C2,
+    TC3_V_PER_C3, TC4_V_PER_C4, TC5_V_PER_C5, TC6_V_PER_C6, T0_C,
+    LINE_REG_V_PER_V, LINE2_V_PER_V2, LINE3_V_PER_V3, LINE4_V_PER_V4,
+    LINE5_V_PER_V5, LINE6_V_PER_V6, LOAD_REG_V_PER_A, LOAD2_V_PER_A2,
+    LOAD3_V_PER_A3, LOAD4_V_PER_A4, LOAD5_V_PER_A5, LOAD6_V_PER_A6,
+    PSRR_DC_DB, LINE_POLE_HZ, R_OUT_OHM, LOAD_POLE_HZ,
     VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V, TAU_START_S, V_INIT_V,
     EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF, ENABLE_NOISE} *)
 module configurable_vref(vout, vdd, vss, en);
@@ -24,9 +28,23 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real OFFSET_FRAC = 0.001;
     parameter real TC1_PPM_PER_C = 10.0;
     parameter real TC2_V_PER_C2 = 0.0;
+    parameter real TC3_V_PER_C3 = 0.0;
+    parameter real TC4_V_PER_C4 = 0.0;
+    parameter real TC5_V_PER_C5 = 0.0;
+    parameter real TC6_V_PER_C6 = 0.0;
     parameter real T0_C = 25.0;
     parameter real LINE_REG_V_PER_V = 1.0e-4;
+    parameter real LINE2_V_PER_V2 = 0.0;
+    parameter real LINE3_V_PER_V3 = 0.0;
+    parameter real LINE4_V_PER_V4 = 0.0;
+    parameter real LINE5_V_PER_V5 = 0.0;
+    parameter real LINE6_V_PER_V6 = 0.0;
     parameter real LOAD_REG_V_PER_A = 0.5;
+    parameter real LOAD2_V_PER_A2 = 0.0;
+    parameter real LOAD3_V_PER_A3 = 0.0;
+    parameter real LOAD4_V_PER_A4 = 0.0;
+    parameter real LOAD5_V_PER_A5 = 0.0;
+    parameter real LOAD6_V_PER_A6 = 0.0;
     parameter real PSRR_DC_DB = 80.0;
     parameter real LINE_POLE_HZ = 100.0;
     parameter real R_OUT_OHM = 0.5;
@@ -44,6 +62,16 @@ module configurable_vref(vout, vdd, vss, en);
     real v_nom_trim;
     real tc1_v_per_c;
     real delta_t;
+    real delta_t2;
+    real delta_t3;
+    real delta_vdd;
+    real delta_vdd2;
+    real delta_vdd3;
+    real iload2;
+    real iload3;
+    real v_temp;
+    real v_line_dc;
+    real v_load;
     real v_dc;
     real v_limited;
     real iload;
@@ -51,7 +79,7 @@ module configurable_vref(vout, vdd, vss, en);
     real v_startup;
     real psrr_linear;
     real wp_line;
-    real v_line;
+    real v_line_ac;
     real ps_numer[0:1];
     real ps_denom[0:1];
 
@@ -59,13 +87,37 @@ module configurable_vref(vout, vdd, vss, en);
         v_nom_trim = V_NOM_V * (1.0 + OFFSET_FRAC);
         tc1_v_per_c = V_NOM_V * TC1_PPM_PER_C * 1.0e-6;
         delta_t = $temperature - T0_C;
+        delta_t2 = delta_t * delta_t;
+        delta_t3 = delta_t2 * delta_t;
+        delta_vdd = V(vdd) - VDD_NOM_V;
+        delta_vdd2 = delta_vdd * delta_vdd;
+        delta_vdd3 = delta_vdd2 * delta_vdd;
         iload = I(vout);
+        iload2 = iload * iload;
+        iload3 = iload2 * iload;
 
-        v_dc = v_nom_trim
-             + tc1_v_per_c * delta_t
-             + TC2_V_PER_C2 * delta_t * delta_t
-             + LINE_REG_V_PER_V * (V(vdd) - VDD_NOM_V)
-             - LOAD_REG_V_PER_A * iload;
+        v_temp = tc1_v_per_c * delta_t
+               + TC2_V_PER_C2 * delta_t2
+               + TC3_V_PER_C3 * delta_t3
+               + TC4_V_PER_C4 * delta_t3 * delta_t
+               + TC5_V_PER_C5 * delta_t3 * delta_t2
+               + TC6_V_PER_C6 * delta_t3 * delta_t3;
+
+        v_line_dc = LINE_REG_V_PER_V * delta_vdd
+               + LINE2_V_PER_V2 * delta_vdd2
+               + LINE3_V_PER_V3 * delta_vdd3
+               + LINE4_V_PER_V4 * delta_vdd3 * delta_vdd
+               + LINE5_V_PER_V5 * delta_vdd3 * delta_vdd2
+               + LINE6_V_PER_V6 * delta_vdd3 * delta_vdd3;
+
+        v_load = LOAD_REG_V_PER_A * iload
+               + LOAD2_V_PER_A2 * iload2
+               + LOAD3_V_PER_A3 * iload3
+               + LOAD4_V_PER_A4 * iload3 * iload
+               + LOAD5_V_PER_A5 * iload3 * iload2
+               + LOAD6_V_PER_A6 * iload3 * iload3;
+
+        v_dc = v_nom_trim + v_temp + v_line_dc - v_load;
 
         if (V(vdd) < VDD_MIN_V)
             v_limited = min(v_dc, V(vdd) - V_HEADROOM_V);
@@ -87,9 +139,9 @@ module configurable_vref(vout, vdd, vss, en);
         ps_numer[1] = 0.0;
         ps_denom[0] = wp_line;
         ps_denom[1] = 1.0;
-        v_line = laplace_nd(V(vdd) - VDD_NOM_V, ps_numer, ps_denom);
+        v_line_ac = laplace_nd(V(vdd) - VDD_NOM_V, ps_numer, ps_denom);
 
-        V(vout) <+ v_startup + v_line;
+        V(vout) <+ v_startup + v_line_ac;
 
         if (ENABLE_NOISE > 0.5) begin
             I(vout) <+ white_noise(EN_WHITE_V_PER_SQRT_HZ * EN_WHITE_V_PER_SQRT_HZ, "thermal");

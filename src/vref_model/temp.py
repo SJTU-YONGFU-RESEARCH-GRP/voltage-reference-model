@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 
 from vref_model.config import VrefConfig
 from vref_model.core import dc_vout
+from vref_model.nonlinearity import configured_temp_fit_order, fit_temp_polynomial
 from vref_model.plot_style import FIGSIZE, LINE_COLORS, LINEWIDTH_MAIN, apply_rcparams, apply_style
 
 
@@ -23,21 +24,9 @@ class TempSweepResult(TypedDict):
     vout_at_t0_v: float
     tc1_measured_v_per_c: float
     tc2_measured_v_per_c2: float
+    tc_poly_measured_v: tuple[float, ...]
     peak_error_v: float
     source: str
-
-
-def _linear_fit_tc(
-    temp_c: NDArray[np.float64],
-    vout_v: NDArray[np.float64],
-    t0_c: float,
-) -> tuple[float, float]:
-    """Fit linear and quadratic TC coefficients about ``t0_c``."""
-    delta_t = temp_c - t0_c
-    coeffs = np.polyfit(delta_t, vout_v, deg=2)
-    tc2 = float(coeffs[0])
-    tc1 = float(coeffs[1])
-    return tc1, tc2
 
 
 def simulate_temp_sweep(cfg: VrefConfig) -> TempSweepResult:
@@ -53,7 +42,11 @@ def simulate_temp_sweep(cfg: VrefConfig) -> TempSweepResult:
         dtype=np.float64,
     )
     vout_ideal = np.full_like(vout_v, cfg.v_nom_v)
-    tc1, tc2 = _linear_fit_tc(temp_c, vout_v, cfg.t0_c)
+    fit_order = configured_temp_fit_order(cfg)
+    measured = fit_temp_polynomial(temp_c, vout_v, cfg.t0_c, max_order=fit_order)
+    tc1 = measured[0] if measured else 0.0
+    tc2 = measured[1] if len(measured) > 1 else 0.0
+    tc_poly = measured[2:] if len(measured) > 2 else ()
     vout_t0 = dc_vout(cfg, temp_c=cfg.t0_c)
     peak_error = float(np.max(np.abs(vout_v - vout_ideal)))
     return TempSweepResult(
@@ -63,6 +56,7 @@ def simulate_temp_sweep(cfg: VrefConfig) -> TempSweepResult:
         vout_at_t0_v=vout_t0,
         tc1_measured_v_per_c=tc1,
         tc2_measured_v_per_c2=tc2,
+        tc_poly_measured_v=tc_poly,
         peak_error_v=peak_error,
         source="python",
     )

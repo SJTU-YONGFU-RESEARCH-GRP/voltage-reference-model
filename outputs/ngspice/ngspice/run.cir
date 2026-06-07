@@ -3,24 +3,22 @@
 .param TC1=1.024e-05
 .param TC2=0
 .param T0=25
-.param LINE_REG=0.0001
-.param LOAD_REG=0.5
+.param LINE=0.0001
+.param LINE2=0
+.param LOAD=0.5
+.param LOAD2=0
 .param VDD_NOM=1.8
 .param VDD_MIN=1.5
 .param VHEAD=0.3
 Vdd vdd 0 dc 1.8
 Iload 0 vout dc 0
 Bvout vout 0 V={ (
-+  V_NOM
-+  TC1*(temp-T0)
-+  TC2*(temp-T0)*(temp-T0)
-+  LINE_REG*(V(vdd)-VDD_NOM)
-+  -LOAD_REG*(I(Vload))
++  V_NOM + TC*(temp-T0) + TC2*(temp-T0)*(temp-T0) + LINE*(V(vdd)-VDD_NOM) + LINE2*(V(vdd)-VDD_NOM)*(V(vdd)-VDD_NOM) - LOAD*(I(Vload)) - LOAD2*(I(Vload))*(I(Vload))
 +  ) * (
 +  (V(vdd) >= VDD_MIN) ? 1 : 0
 +  ) + (
 +  (V(vdd) < VDD_MIN) ? min(
-+    V_NOM+TC1*(temp-T0)+TC2*(temp-T0)*(temp-T0)+LINE_REG*(V(vdd)-VDD_NOM)-LOAD_REG*(I(Vload)),
++    V_NOM + TC*(temp-T0) + TC2*(temp-T0)*(temp-T0) + LINE*(V(vdd)-VDD_NOM) + LINE2*(V(vdd)-VDD_NOM)*(V(vdd)-VDD_NOM) - LOAD*(I(Vload)) - LOAD2*(I(Vload))*(I(Vload)),
 +    V(vdd)-VHEAD
 +  ) : 0
 +  ) }

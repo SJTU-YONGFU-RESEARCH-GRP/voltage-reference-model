@@ -15,13 +15,16 @@ from vref_model.temp import TempSweepResult
 
 def temp_metrics(result: TempSweepResult) -> dict[str, Any]:
     """Extract temperature bench metrics."""
-    return {
+    metrics: dict[str, Any] = {
         "vout_at_t0_v": result["vout_at_t0_v"],
         "tc1_measured_v_per_c": result["tc1_measured_v_per_c"],
         "tc2_measured_v_per_c2": result["tc2_measured_v_per_c2"],
         "peak_error_v": result["peak_error_v"],
         "source": result["source"],
     }
+    for idx, coeff in enumerate(result["tc_poly_measured_v"], start=3):
+        metrics[f"tc{idx}_measured_v_per_c{idx}"] = coeff
+    return metrics
 
 
 def line_metrics(result: LineRegResult) -> dict[str, Any]:

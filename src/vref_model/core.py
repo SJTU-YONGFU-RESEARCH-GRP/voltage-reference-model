@@ -6,6 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from vref_model.config import RailMode, VrefConfig
+from vref_model.nonlinearity import line_delta_v, load_delta_v, temp_delta_v
 
 
 def dc_vout(
@@ -31,12 +32,13 @@ def dc_vout(
     temp = cfg.t0_c if temp_c is None else temp_c
     delta_t = temp - cfg.t0_c
 
+    delta_vdd = vdd - cfg.vdd_nom_v
+
     v_base = (
         cfg.v_nom_trimmed_v
-        + cfg.tc1_v_per_c * delta_t
-        + cfg.tc2_v_per_c2 * delta_t * delta_t
-        + cfg.line_reg_v_per_v * (vdd - cfg.vdd_nom_v)
-        - cfg.load_reg_v_per_a * iload_a
+        + temp_delta_v(cfg, delta_t)
+        + line_delta_v(cfg, delta_vdd)
+        - load_delta_v(cfg, iload_a)
     )
 
     v_headroom_limit = vdd - cfg.v_headroom_v

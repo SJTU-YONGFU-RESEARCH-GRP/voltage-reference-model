@@ -16,11 +16,15 @@ Single module `configurable_vref` with ports **vout**, **vdd**, **vss**, **en**.
 
 \[
 V_{out,dc} = V_{nom}(1 + \delta_{acc})
-+ \alpha_1 (T - T_0)
-+ \alpha_2 (T - T_0)^2
-+ k_{line}(V_{dd} - V_{dd,nom})
-- k_{load} I_{load}
++ \sum_{k=1}^{N_T} \alpha_k (T - T_0)^k
++ \sum_{k=1}^{N_L} \beta_k (V_{dd} - V_{dd,nom})^k
+- \sum_{k=1}^{N_I} \gamma_k I_{load}^k
 \]
+
+Temperature: ``tc1_ppm_per_c`` (linear), ``tc2_v_per_c2`` (quadratic), ``tc_poly_v`` (orders 3+).
+Line regulation: ``line_reg_v_per_v``, ``line_reg2_v_per_v2``, ``line_reg_poly_v``.
+Load regulation: ``load_reg_v_per_a``, ``load_reg2_v_per_a2``, ``load_reg_poly_v``.
+Verilog-A netlists support orders through 6 for each axis.
 
 Dropout when \(V_{dd} < V_{dd,min}\):
 

@@ -1,6 +1,6 @@
 # Output Noise
 
-- **Generated:** 2026-06-07 09:12:11 UTC
+- **Generated:** 2026-06-07 09:36:17 UTC
 - **Engine:** ngspice
 
 ## Metrics

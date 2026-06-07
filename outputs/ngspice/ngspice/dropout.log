@@ -1,7 +1,7 @@
-Error in netlist line no. 15, new internal line no. 13:
+Error in netlist line no. 17, new internal line no. 15:
 
-Undefined parameter [temp]
-Error in netlist line no. 15, new internal line no. 13:
+Undefined parameter [tc]
+Error in netlist line no. 17, new internal line no. 15:
 
 Cannot compute substitute
 

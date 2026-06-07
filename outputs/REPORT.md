@@ -1,6 +1,6 @@
 # voltage-reference-model — simulation report
 
-- **Generated:** 2026-06-07 09:12:25 UTC
+- **Generated:** 2026-06-07 09:36:29 UTC
 - **Output root:** `/home/yongfu/proj/circuit-model/voltage-reference-model/outputs`
 - **Reference engine:** `python`
 

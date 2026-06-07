@@ -10,6 +10,14 @@ import numpy as np
 
 from vref_model.config import VrefConfig
 from vref_model.core import dc_vout, line_transfer, log_frequency_sweep
+from vref_model.nonlinearity import (
+    line_poly_spice_params,
+    line_spice_expression,
+    load_poly_spice_params,
+    load_spice_expression,
+    temp_poly_spice_params,
+    temp_spice_expression,
+)
 from vref_model.dropout import DropoutResult, simulate_dropout
 from vref_model.io import package_root
 from vref_model.line_reg import LineRegResult, simulate_line_reg
@@ -70,34 +78,47 @@ def render_vref_dc_netlist(cfg: VrefConfig, *, sweep_kind: str) -> str:
     tc2 = _format_value(cfg.tc2_v_per_c2)
     t0 = _format_value(cfg.t0_c)
     line_reg = _format_value(cfg.line_reg_v_per_v)
+    line_reg2 = _format_value(cfg.line_reg2_v_per_v2)
     load_reg = _format_value(cfg.load_reg_v_per_a)
+    load_reg2 = _format_value(cfg.load_reg2_v_per_a2)
     vdd_nom = _format_value(cfg.vdd_nom_v)
     vdd_min = _format_value(cfg.vdd_min_v)
     headroom = _format_value(cfg.v_headroom_v)
+    temp_terms = temp_spice_expression("temp-T0", cfg)
+    line_terms = line_spice_expression("V(vdd)-VDD_NOM", cfg)
+    load_terms = load_spice_expression("I(Vload)", cfg)
+    extra_params = {
+        **temp_poly_spice_params(cfg),
+        **line_poly_spice_params(cfg),
+        **load_poly_spice_params(cfg),
+    }
+    extra_param_lines = "\n".join(
+        f".param {name}={_format_value(value)}" for name, value in extra_params.items()
+    )
+    extra_param_block = f"{extra_param_lines}\n" if extra_param_lines else ""
+    vout_core = f"V_NOM + {temp_terms} {line_terms} {load_terms}"
 
     return f"""* configurable_vref ngspice DC sweep ({sweep_kind})
 .param V_NOM={v_nom}
 .param TC1={tc1}
 .param TC2={tc2}
 .param T0={t0}
-.param LINE_REG={line_reg}
-.param LOAD_REG={load_reg}
+.param LINE={line_reg}
+.param LINE2={line_reg2}
+.param LOAD={load_reg}
+.param LOAD2={load_reg2}
 .param VDD_NOM={vdd_nom}
 .param VDD_MIN={vdd_min}
 .param VHEAD={headroom}
-Vdd vdd 0 dc { _format_value(cfg.vdd_nom_v) }
+{extra_param_block}Vdd vdd 0 dc { _format_value(cfg.vdd_nom_v) }
 Iload 0 vout dc 0
 Bvout vout 0 V={{ (
-+  V_NOM
-+  TC1*(temp-T0)
-+  TC2*(temp-T0)*(temp-T0)
-+  LINE_REG*(V(vdd)-VDD_NOM)
-+  -LOAD_REG*(I(Vload))
++  {vout_core}
 +  ) * (
 +  (V(vdd) >= VDD_MIN) ? 1 : 0
 +  ) + (
 +  (V(vdd) < VDD_MIN) ? min(
-+    V_NOM+TC1*(temp-T0)+TC2*(temp-T0)*(temp-T0)+LINE_REG*(V(vdd)-VDD_NOM)-LOAD_REG*(I(Vload)),
++    {vout_core},
 +    V(vdd)-VHEAD
 +  ) : 0
 +  ) }}

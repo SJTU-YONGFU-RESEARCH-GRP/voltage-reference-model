@@ -1,8 +1,8 @@
 {
   "temp": {
     "vout_at_t0_v": 1.025024,
-    "tc1_measured_v_per_c": 1.0239999999994396e-05,
-    "tc2_measured_v_per_c2": 1.263799979506401e-19,
+    "tc1_measured_v_per_c": 1.0239999999999531e-05,
+    "tc2_measured_v_per_c2": 0.0,
     "peak_error_v": 0.0020479999999998277,
     "source": "ngspice"
   },

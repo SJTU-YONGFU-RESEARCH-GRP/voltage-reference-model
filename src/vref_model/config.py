@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -74,8 +74,16 @@ class VrefConfig:
         offset_frac: Initial accuracy residual as a fraction of ``v_nom_v``.
         tc1_ppm_per_c: Linear temperature coefficient (ppm/°C).
         tc2_v_per_c2: Quadratic temperature coefficient (V/°C²).
-        line_reg_v_per_v: DC line regulation (ΔVout/ΔVdd) at ``vdd_nom_v``.
-        load_reg_v_per_a: DC load regulation (ΔVout/ΔIload) (V/A).
+        tc_poly_v: Higher-order temperature coefficients starting at order 3
+            (V/°C³, V/°C⁴, ...). Index ``i`` applies to :math:`(T-T_0)^{i+3}`.
+        line_reg_v_per_v: Linear line regulation (ΔVout/ΔVdd) at ``vdd_nom_v``.
+        line_reg2_v_per_v2: Quadratic line regulation (V/V²).
+        line_reg_poly_v: Higher-order line coefficients from order 3 upward
+            (V/V³, V/V⁴, ...).
+        load_reg_v_per_a: Linear load regulation (ΔVout/ΔIload) (V/A).
+        load_reg2_v_per_a2: Quadratic load regulation (V/A²).
+        load_reg_poly_v: Higher-order load coefficients from order 3 upward
+            (V/A³, V/A⁴, ...).
         psrr_dc_db: DC power-supply rejection ratio (dB).
         line_pole_hz: Line-regulation / PSRR pole (Hz).
         r_out_ohm: Small-signal output resistance (Ω).
@@ -97,8 +105,13 @@ class VrefConfig:
     offset_frac: float = 0.001
     tc1_ppm_per_c: float = 10.0
     tc2_v_per_c2: float = 0.0
+    tc_poly_v: tuple[float, ...] = field(default_factory=tuple)
     line_reg_v_per_v: float = 1.0e-4
+    line_reg2_v_per_v2: float = 0.0
+    line_reg_poly_v: tuple[float, ...] = field(default_factory=tuple)
     load_reg_v_per_a: float = 0.5
+    load_reg2_v_per_a2: float = 0.0
+    load_reg_poly_v: tuple[float, ...] = field(default_factory=tuple)
     psrr_dc_db: float = 80.0
     line_pole_hz: float = 100.0
     r_out_ohm: float = 0.5
