@@ -1,7 +1,7 @@
 # voltage-reference-model — simulation report
 
-- **Generated:** 2026-06-07 03:13:33 UTC
-- **Output root:** `outputs`
+- **Generated:** 2026-06-07 09:12:25 UTC
+- **Output root:** `/home/yongfu/proj/circuit-model/voltage-reference-model/outputs`
 - **Reference engine:** `python`
 
 ## Engine reports
@@ -43,9 +43,3 @@
 ![Dropout voltage](python/dropout_sweep.svg)
 
 *Dropout voltage*
-
-## Cosim reports
-
-- [adc](cosim/adc/COSIM_REPORT.md)
-- [dac](cosim/dac/COSIM_REPORT.md)
-- [comparator](cosim/comparator/COSIM_REPORT.md)

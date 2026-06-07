@@ -1,6 +1,6 @@
 # PSRR
 
-- **Generated:** 2026-06-07 03:12:39 UTC
+- **Generated:** 2026-06-07 09:12:09 UTC
 - **Engine:** ngspice
 
 ## Metrics

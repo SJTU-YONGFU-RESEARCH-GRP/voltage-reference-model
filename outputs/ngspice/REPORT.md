@@ -1,7 +1,7 @@
 # voltage-reference-model — ngspice
 
 - **Engine:** `ngspice`
-- **Generated:** 2026-06-07 03:13:32 UTC
+- **Generated:** 2026-06-07 09:12:13 UTC
 - **Output directory:** `ngspice/`
 
 ## Bench reports
@@ -43,10 +43,6 @@
 ![Dropout voltage](dropout_sweep.svg)
 
 *Dropout voltage*
-
-## Cross-engine comparison
-
-Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../COMPARE_REPORT.md) (default **2%** relative tolerance vs Python).
 
 ## Combined metrics
 

@@ -1,7 +1,7 @@
 # voltage-reference-model — Python macromodel
 
 - **Engine:** `python`
-- **Generated:** 2026-06-07 03:13:31 UTC
+- **Generated:** 2026-06-07 09:12:04 UTC
 - **Output directory:** `python/`
 
 ## Bench reports
@@ -43,10 +43,6 @@
 ![Dropout voltage](dropout_sweep.svg)
 
 *Dropout voltage*
-
-## Cross-engine comparison
-
-Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../COMPARE_REPORT.md) (default **2%** relative tolerance vs Python).
 
 ## Combined metrics
 
