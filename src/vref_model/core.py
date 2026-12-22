@@ -82,7 +82,11 @@ def line_transfer(
     wp = 2.0 * np.pi * max(cfg.line_pole_hz, 1.0e-30)
     s = 1j * omega
     k_line = cfg.psrr_linear if cfg.psrr_dc_db > 0.0 else cfg.line_reg_v_per_v
-    h = k_line / (1.0 + s / wp)
+    if cfg.psrr_zero_hz > 0.0:
+        wz = 2.0 * np.pi * cfg.psrr_zero_hz
+        h = k_line * (1.0 + s / wz) / (1.0 + s / wp)
+    else:
+        h = k_line / (1.0 + s / wp)
     return h.astype(np.complex128)
 
 

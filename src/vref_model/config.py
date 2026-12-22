@@ -86,6 +86,9 @@ class VrefConfig:
             (V/A³, V/A⁴, ...).
         psrr_dc_db: DC power-supply rejection ratio (dB).
         line_pole_hz: Line-regulation / PSRR pole (Hz).
+        psrr_zero_hz: Optional PSRR feedthrough zero (Hz); when ``> 0``,
+            ``H_line(s) = k_line * (1 + s/wz) / (1 + s/wp)`` models realistic
+            PSRR roll-off at higher frequencies.
         r_out_ohm: Small-signal output resistance (Ω).
         load_pole_hz: Output impedance pole (Hz).
         vdd_min_v: Minimum supply before dropout behavior.
@@ -114,6 +117,7 @@ class VrefConfig:
     load_reg_poly_v: tuple[float, ...] = field(default_factory=tuple)
     psrr_dc_db: float = 80.0
     line_pole_hz: float = 100.0
+    psrr_zero_hz: float = 0.0
     r_out_ohm: float = 0.5
     load_pole_hz: float = 1.0e6
     vdd_min_v: float = 1.5

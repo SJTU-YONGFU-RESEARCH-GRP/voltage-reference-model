@@ -2,7 +2,7 @@
 
 [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-green?logo=creativecommons&logoColor=white)](https://creativecommons.org/licenses/by/4.0/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776ab.svg)](https://www.python.org/downloads/)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue?logo=semver&logoColor=white)](https://github.com/SJTU-YONGFU-RESEARCH-GRP/voltage-reference-model)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue?logo=semver&logoColor=white)](CHANGELOG.md)
 
 **voltage-reference-model** provides a configurable **voltage reference** (bandgap / VREF) behavioral macromodel with matching testbenches in Python, ngspice, and Cadence Spectre. One unified equation set—nominal output, temperature coefficient, line and load regulation, PSRR, output noise, enable startup, and dropout—drives all three engines so you can sweep the same corners without rebuilding transistor-level schematics.
 

@@ -4,7 +4,11 @@
 //              + sum_k LINE_k*(Vdd-Vdd_nom)^k - sum_k LOAD_k*Iload^k
 // Dropout: when Vdd < VDD_MIN_V, Vout = min(Vout_dc, Vdd - V_HEADROOM_V)
 // Startup: exponential approach with TAU_START_S
-// PSRR: laplace_nd line feedthrough with LINE_POLE_HZ
+// PSRR AC feedthrough (zero DC double-counting):
+//   H_total(s) = k_line * (1 + s/wz) / (1 + s/wp)   [if PSRR_ZERO_HZ > 0]
+//              = k_line / (1 + s/wp)                [if PSRR_ZERO_HZ <= 0]
+//   H_ac(s)    = H_total(s) - k_line
+// Noise: ground-referenced internal node n_noi injected as voltage noise.
 
 `include "constants.vams"
 `include "disciplines.vams"
@@ -14,7 +18,7 @@
     LINE_REG_V_PER_V, LINE2_V_PER_V2, LINE3_V_PER_V3, LINE4_V_PER_V4,
     LINE5_V_PER_V5, LINE6_V_PER_V6, LOAD_REG_V_PER_A, LOAD2_V_PER_A2,
     LOAD3_V_PER_A3, LOAD4_V_PER_A4, LOAD5_V_PER_A5, LOAD6_V_PER_A6,
-    PSRR_DC_DB, LINE_POLE_HZ, R_OUT_OHM, LOAD_POLE_HZ,
+    PSRR_DC_DB, LINE_POLE_HZ, PSRR_ZERO_HZ, R_OUT_OHM, LOAD_POLE_HZ,
     VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V, TAU_START_S, V_INIT_V,
     EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF, ENABLE_NOISE} *)
 module configurable_vref(vout, vdd, vss, en);
@@ -23,6 +27,7 @@ module configurable_vref(vout, vdd, vss, en);
     electrical vdd, vss, en;
     output vout;
     electrical vout;
+    electrical n_noi;
 
     parameter real V_NOM_V = 1.024;
     parameter real OFFSET_FRAC = 0.001;
@@ -47,6 +52,7 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real LOAD6_V_PER_A6 = 0.0;
     parameter real PSRR_DC_DB = 80.0;
     parameter real LINE_POLE_HZ = 100.0;
+    parameter real PSRR_ZERO_HZ = 0.0;
     parameter real R_OUT_OHM = 0.5;
     parameter real LOAD_POLE_HZ = 1.0e6;
     parameter real VDD_NOM_V = 1.8;
@@ -79,6 +85,7 @@ module configurable_vref(vout, vdd, vss, en);
     real v_startup;
     real psrr_linear;
     real wp_line;
+    real wz_psrr;
     real v_line_ac;
     real ps_numer[0:1];
     real ps_denom[0:1];
@@ -86,10 +93,11 @@ module configurable_vref(vout, vdd, vss, en);
     analog begin
         v_nom_trim = V_NOM_V * (1.0 + OFFSET_FRAC);
         tc1_v_per_c = V_NOM_V * TC1_PPM_PER_C * 1.0e-6;
-        delta_t = $temperature - T0_C;
+        // $temperature is in Kelvin in Verilog-A; convert to Celsius
+        delta_t = ($temperature - 273.15) - T0_C;
         delta_t2 = delta_t * delta_t;
         delta_t3 = delta_t2 * delta_t;
-        delta_vdd = V(vdd) - VDD_NOM_V;
+        delta_vdd = V(vdd, vss) - VDD_NOM_V;
         delta_vdd2 = delta_vdd * delta_vdd;
         delta_vdd3 = delta_vdd2 * delta_vdd;
         iload = I(vout);
@@ -119,37 +127,46 @@ module configurable_vref(vout, vdd, vss, en);
 
         v_dc = v_nom_trim + v_temp + v_line_dc - v_load;
 
-        if (V(vdd) < VDD_MIN_V)
-            v_limited = min(v_dc, V(vdd) - V_HEADROOM_V);
+        if (V(vdd, vss) < VDD_MIN_V)
+            v_limited = min(v_dc, V(vdd, vss) - V_HEADROOM_V);
         else
             v_limited = v_dc;
 
-        if (V(en) > 0.5)
+        if (V(en, vss) > 0.5)
             alpha = 1.0 - exp(-$abstime / max(TAU_START_S, 1.0e-30));
         else
             alpha = 0.0;
 
         v_startup = v_limited * alpha + V_INIT_V * (1.0 - alpha);
 
-        psrr_linear = pow(10.0, -PSRR_DC_DB / 20.0);
+        // AC-only PSRR feedthrough: H_ac(s) = H_total(s) - k_line (zero at DC)
+        psrr_linear = (PSRR_DC_DB > 0.0) ? pow(10.0, -PSRR_DC_DB / 20.0) : LINE_REG_V_PER_V;
         if (psrr_linear < 1.0e-30)
             psrr_linear = 1.0e-30;
         wp_line = 2.0 * `M_PI * max(LINE_POLE_HZ, 1.0e-30);
-        ps_numer[0] = psrr_linear * wp_line;
-        ps_numer[1] = 0.0;
+        ps_numer[0] = 0.0;
+        if (PSRR_ZERO_HZ > 0.0) begin
+            wz_psrr = 2.0 * `M_PI * PSRR_ZERO_HZ;
+            ps_numer[1] = psrr_linear * (wp_line / wz_psrr - 1.0);
+        end else begin
+            ps_numer[1] = -psrr_linear;
+        end
         ps_denom[0] = wp_line;
         ps_denom[1] = 1.0;
-        v_line_ac = laplace_nd(V(vdd) - VDD_NOM_V, ps_numer, ps_denom);
+        v_line_ac = laplace_nd(delta_vdd, ps_numer, ps_denom);
 
-        V(vout) <+ v_startup + v_line_ac;
-
+        // Ground-referenced voltage noise node (avoids current-into-voltage-source bug)
         if (ENABLE_NOISE > 0.5) begin
-            I(vout) <+ white_noise(EN_WHITE_V_PER_SQRT_HZ * EN_WHITE_V_PER_SQRT_HZ, "thermal");
-            I(vout) <+ flicker_noise(
-                EN_FLICKER_1HZ_V_PER_SQRT_HZ * EN_FLICKER_1HZ_V_PER_SQRT_HZ,
-                EN_FLICKER_EF,
-                "flicker"
-            );
+            V(n_noi, vss) <+ white_noise(EN_WHITE_V_PER_SQRT_HZ * EN_WHITE_V_PER_SQRT_HZ, "thermal")
+                           + flicker_noise(
+                                 EN_FLICKER_1HZ_V_PER_SQRT_HZ * EN_FLICKER_1HZ_V_PER_SQRT_HZ,
+                                 EN_FLICKER_EF,
+                                 "flicker"
+                             );
+        end else begin
+            V(n_noi, vss) <+ 0.0;
         end
+
+        V(vout, vss) <+ v_startup + v_line_ac + V(n_noi, vss);
     end
 endmodule
