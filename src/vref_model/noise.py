@@ -49,6 +49,8 @@ def output_noise_density(
         # Coherent 1 + bandpass transfer: matches configurable_vref.va V(n_noi) + V(n_noi_pk)
         h_pk = (noise.en_peak_gain * 1j * u) / (1.0 - u**2 + 1j * u / noise.en_peak_q)
         base_psd = base_psd * (np.abs(1.0 + h_pk) ** 2)
+    if noise.en_lp_pole_hz > 0.0:
+        base_psd = base_psd / (1.0 + (f / noise.en_lp_pole_hz) ** 2)
     return np.sqrt(base_psd).astype(np.float64)
 
 

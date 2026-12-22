@@ -22,7 +22,7 @@
     R_OUT_OHM, LOAD_POLE_HZ,
     VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V, TAU_START_S, V_INIT_V,
     EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF,
-    EN_PEAK_GAIN, EN_PEAK_F0_HZ, EN_PEAK_Q, ENABLE_NOISE} *)
+    EN_PEAK_GAIN, EN_PEAK_F0_HZ, EN_PEAK_Q, EN_LP_POLE_HZ, ENABLE_NOISE} *)
 module configurable_vref(vout, vdd, vss, en);
 
     input vdd, vss, en;
@@ -31,6 +31,7 @@ module configurable_vref(vout, vdd, vss, en);
     electrical vout;
     electrical n_noi;
     electrical n_noi_pk;
+    electrical n_noi_lp;
 
     parameter real V_NOM_V = 1.024;
     parameter real OFFSET_FRAC = 0.001;
@@ -72,6 +73,7 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real EN_PEAK_GAIN = 0.0;
     parameter real EN_PEAK_F0_HZ = 10.0e3;
     parameter real EN_PEAK_Q = 1.5;
+    parameter real EN_LP_POLE_HZ = 0.0;
     parameter real ENABLE_NOISE = 0.0;
 
     real v_nom_trim;
@@ -105,6 +107,11 @@ module configurable_vref(vout, vdd, vss, en);
     real pk_d[0:2];
     real v_noi_raw;
     real v_noi_pk;
+    real v_noi_tot;
+    real lp_w;
+    real lp_n[0:1];
+    real lp_d[0:1];
+    real v_noi_lp;
     real ps_n1[0:1];
     real ps_d1[0:1];
     real ps_n0[0:1];
@@ -214,10 +221,19 @@ module configurable_vref(vout, vdd, vss, en);
         v_noi_pk = laplace_nd(V(n_noi, vss), pk_n, pk_d);
         V(n_noi_pk, vss) <+ (EN_PEAK_GAIN > 0.0) ? v_noi_pk : 0.0;
 
+        v_noi_tot = V(n_noi, vss) + V(n_noi_pk, vss);
+        lp_w = 2.0 * `M_PI * max(EN_LP_POLE_HZ, 1.0);
+        lp_n[0] = lp_w;
+        lp_n[1] = 0.0;
+        lp_d[0] = lp_w;
+        lp_d[1] = 1.0;
+        v_noi_lp = laplace_nd(v_noi_tot, lp_n, lp_d);
+        V(n_noi_lp, vss) <+ (EN_LP_POLE_HZ > 0.0) ? v_noi_lp : v_noi_tot;
+
         // Quiescent supply current IQ(T) when enabled
         iq_now = (V(en, vss) > 0.5) ? max(0.0, IQ_A + IQ_TC_A_PER_C * delta_t) : 0.0;
         I(vdd, vss) <+ iq_now;
 
-        V(vout, vss) <+ v_startup + v_line_ac + V(n_noi, vss) + V(n_noi_pk, vss);
+        V(vout, vss) <+ v_startup + v_line_ac + V(n_noi_lp, vss);
     end
 endmodule

@@ -54,6 +54,7 @@ class VrefNoiseConfig:
     en_peak_gain: float = 0.0
     en_peak_f0_hz: float = 10.0e3
     en_peak_q: float = 1.5
+    en_lp_pole_hz: float = 0.0
     enable_noise: bool = True
     noise_seed: int = 1
 
