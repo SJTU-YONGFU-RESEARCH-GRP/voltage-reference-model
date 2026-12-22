@@ -3,10 +3,10 @@
 // DC: Vout = Vnom*(1+offset) + sum_k TC_k*(T-T0)^k
 //              + sum_k LINE_k*(Vdd-Vdd_nom)^k - sum_k LOAD_k*Iload^k
 // Dropout: when Vdd < VDD_MIN_V, Vout = min(Vout_dc, Vdd - V_HEADROOM_V)
-// Startup: exponential approach with TAU_START_S
-// PSRR AC feedthrough (zero DC double-counting):
-//   H_total(s) = k_line * (1 + s/wz) / (1 + s/wp)   [if PSRR_ZERO_HZ > 0]
-//              = k_line / (1 + s/wp)                [if PSRR_ZERO_HZ <= 0]
+// Startup: exponential approach with TAU_START_S (active only in tran)
+// PSRR AC feedthrough (strictly biproper cascade, zero DC double-counting):
+//   H_total(s) = k_line * ((1 + s/wz) / (1 + s/wp))^PSRR_ORDER  [if PSRR_ZERO_HZ > 0]
+//              = k_line / (1 + s/wp)                            [if PSRR_ZERO_HZ <= 0]
 //   H_ac(s)    = H_total(s) - k_line
 // Noise: ground-referenced internal node n_noi injected as voltage noise.
 
@@ -18,9 +18,11 @@
     LINE_REG_V_PER_V, LINE2_V_PER_V2, LINE3_V_PER_V3, LINE4_V_PER_V4,
     LINE5_V_PER_V5, LINE6_V_PER_V6, LOAD_REG_V_PER_A, LOAD2_V_PER_A2,
     LOAD3_V_PER_A3, LOAD4_V_PER_A4, LOAD5_V_PER_A5, LOAD6_V_PER_A6,
-    PSRR_DC_DB, LINE_POLE_HZ, PSRR_ZERO_HZ, R_OUT_OHM, LOAD_POLE_HZ,
+    PSRR_DC_DB, LINE_POLE_HZ, PSRR_ZERO_HZ, PSRR_ORDER, IQ_A, IQ_TC_A_PER_C,
+    R_OUT_OHM, LOAD_POLE_HZ,
     VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V, TAU_START_S, V_INIT_V,
-    EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF, ENABLE_NOISE} *)
+    EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF,
+    EN_PEAK_GAIN, EN_PEAK_F0_HZ, EN_PEAK_Q, ENABLE_NOISE} *)
 module configurable_vref(vout, vdd, vss, en);
 
     input vdd, vss, en;
@@ -28,6 +30,7 @@ module configurable_vref(vout, vdd, vss, en);
     output vout;
     electrical vout;
     electrical n_noi;
+    electrical n_noi_pk;
 
     parameter real V_NOM_V = 1.024;
     parameter real OFFSET_FRAC = 0.001;
@@ -53,6 +56,9 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real PSRR_DC_DB = 80.0;
     parameter real LINE_POLE_HZ = 100.0;
     parameter real PSRR_ZERO_HZ = 0.0;
+    parameter integer PSRR_ORDER = 1;
+    parameter real IQ_A = 0.0;
+    parameter real IQ_TC_A_PER_C = 0.0;
     parameter real R_OUT_OHM = 0.5;
     parameter real LOAD_POLE_HZ = 1.0e6;
     parameter real VDD_NOM_V = 1.8;
@@ -63,6 +69,9 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real EN_WHITE_V_PER_SQRT_HZ = 10.0e-9;
     parameter real EN_FLICKER_1HZ_V_PER_SQRT_HZ = 100.0e-9;
     parameter real EN_FLICKER_EF = 1.0;
+    parameter real EN_PEAK_GAIN = 0.0;
+    parameter real EN_PEAK_F0_HZ = 10.0e3;
+    parameter real EN_PEAK_Q = 1.5;
     parameter real ENABLE_NOISE = 0.0;
 
     real v_nom_trim;
@@ -86,9 +95,19 @@ module configurable_vref(vout, vdd, vss, en);
     real psrr_linear;
     real wp_line;
     real wz_psrr;
+    real v_ps_s1;
+    real v_ps_s2;
+    real v_ps_s3;
     real v_line_ac;
-    real ps_numer[0:1];
-    real ps_denom[0:1];
+    real iq_now;
+    real pk_w0;
+    real pk_n[0:2];
+    real pk_d[0:2];
+    real v_noi_raw;
+    real v_noi_pk;
+    real ps_n1[0:1];
+    real ps_d1[0:1];
+    real ps_n0[0:1];
 
     analog begin
         v_nom_trim = V_NOM_V * (1.0 + OFFSET_FRAC);
@@ -100,7 +119,8 @@ module configurable_vref(vout, vdd, vss, en);
         delta_vdd = V(vdd, vss) - VDD_NOM_V;
         delta_vdd2 = delta_vdd * delta_vdd;
         delta_vdd3 = delta_vdd2 * delta_vdd;
-        iload = I(vout);
+        // Positive iload = current sourced OUT of vout into the external load
+        iload = -I(vout, vss);
         iload2 = iload * iload;
         iload3 = iload2 * iload;
 
@@ -132,30 +152,45 @@ module configurable_vref(vout, vdd, vss, en);
         else
             v_limited = v_dc;
 
-        if (V(en, vss) > 0.5)
-            alpha = 1.0 - exp(-$abstime / max(TAU_START_S, 1.0e-30));
-        else
+        if (V(en, vss) > 0.5) begin
+            if (analysis("tran"))
+                alpha = 1.0 - exp(-$abstime / max(TAU_START_S, 1.0e-30));
+            else
+                alpha = 1.0;
+        end else begin
             alpha = 0.0;
+        end
 
         v_startup = v_limited * alpha + V_INIT_V * (1.0 - alpha);
 
-        // AC-only PSRR feedthrough: H_ac(s) = H_total(s) - k_line (zero at DC)
+        // AC-only PSRR feedthrough cascade (unconditional laplace_nd for VACOMP-1840 compliance)
         psrr_linear = (PSRR_DC_DB > 0.0) ? pow(10.0, -PSRR_DC_DB / 20.0) : LINE_REG_V_PER_V;
         if (psrr_linear < 1.0e-30)
             psrr_linear = 1.0e-30;
         wp_line = 2.0 * `M_PI * max(LINE_POLE_HZ, 1.0e-30);
-        ps_numer[0] = 0.0;
-        if (PSRR_ZERO_HZ > 0.0) begin
-            wz_psrr = 2.0 * `M_PI * PSRR_ZERO_HZ;
-            ps_numer[1] = psrr_linear * (wp_line / wz_psrr - 1.0);
-        end else begin
-            ps_numer[1] = -psrr_linear;
-        end
-        ps_denom[0] = wp_line;
-        ps_denom[1] = 1.0;
-        v_line_ac = laplace_nd(delta_vdd, ps_numer, ps_denom);
+        ps_d1[0] = wp_line;
+        ps_d1[1] = 1.0;
 
-        // Ground-referenced voltage noise node (avoids current-into-voltage-source bug)
+        wz_psrr = (PSRR_ZERO_HZ > 0.0) ? (2.0 * `M_PI * PSRR_ZERO_HZ) : 1.0;
+        ps_n1[0] = wp_line;
+        ps_n1[1] = (PSRR_ZERO_HZ > 0.0) ? (wp_line / wz_psrr) : 0.0;
+
+        v_ps_s1 = laplace_nd(delta_vdd, ps_n1, ps_d1);
+        v_ps_s2 = laplace_nd(v_ps_s1, ps_n1, ps_d1);
+        v_ps_s3 = laplace_nd(v_ps_s2, ps_n1, ps_d1);
+
+        if (PSRR_ZERO_HZ > 0.0) begin
+            if (PSRR_ORDER >= 3)
+                v_line_ac = psrr_linear * (v_ps_s3 - delta_vdd);
+            else if (PSRR_ORDER == 2)
+                v_line_ac = psrr_linear * (v_ps_s2 - delta_vdd);
+            else
+                v_line_ac = psrr_linear * (v_ps_s1 - delta_vdd);
+        end else begin
+            v_line_ac = psrr_linear * (v_ps_s1 - delta_vdd);
+        end
+
+        // Ground-referenced voltage noise node with optional 2nd-order resonance peaking
         if (ENABLE_NOISE > 0.5) begin
             V(n_noi, vss) <+ white_noise(EN_WHITE_V_PER_SQRT_HZ * EN_WHITE_V_PER_SQRT_HZ, "thermal")
                            + flicker_noise(
@@ -167,6 +202,22 @@ module configurable_vref(vout, vdd, vss, en);
             V(n_noi, vss) <+ 0.0;
         end
 
-        V(vout, vss) <+ v_startup + v_line_ac + V(n_noi, vss);
+        // Bandpass shaping transfer: 1 + EN_PEAK_GAIN * (s/w0) / (1 + s/(Q*w0) + (s/w0)^2)
+        // Implemented unconditionally via 2nd-order biproper laplace_nd for VACOMP-1840 compliance
+        pk_w0 = 2.0 * `M_PI * max(EN_PEAK_F0_HZ, 1.0);
+        pk_n[0] = 0.0;
+        pk_n[1] = EN_PEAK_GAIN / pk_w0;
+        pk_n[2] = 0.0;
+        pk_d[0] = 1.0;
+        pk_d[1] = 1.0 / (max(EN_PEAK_Q, 0.05) * pk_w0);
+        pk_d[2] = 1.0 / (pk_w0 * pk_w0);
+        v_noi_pk = laplace_nd(V(n_noi, vss), pk_n, pk_d);
+        V(n_noi_pk, vss) <+ v_noi_pk;
+
+        // Quiescent supply current IQ(T) when enabled
+        iq_now = (V(en, vss) > 0.5) ? max(0.0, IQ_A + IQ_TC_A_PER_C * delta_t) : 0.0;
+        I(vdd, vss) <+ iq_now;
+
+        V(vout, vss) <+ v_startup + v_line_ac + V(n_noi, vss) + V(n_noi_pk, vss);
     end
 endmodule

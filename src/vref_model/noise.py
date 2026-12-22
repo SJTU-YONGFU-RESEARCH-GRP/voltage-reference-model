@@ -43,7 +43,13 @@ def output_noise_density(
     f = np.maximum(np.asarray(frequency_hz, dtype=np.float64), 1.0e-30)
     white = noise.en_white_v_per_sqrt_hz
     flicker = noise.en_flicker_1hz_v_per_sqrt_hz / f ** (noise.en_flicker_ef / 2.0)
-    return np.sqrt(white**2 + flicker**2).astype(np.float64)
+    base_psd = white**2 + flicker**2
+    if noise.en_peak_gain > 0.0 and noise.en_peak_f0_hz > 0.0 and noise.en_peak_q > 0.0:
+        u = f / noise.en_peak_f0_hz
+        # Coherent 1 + bandpass transfer: matches configurable_vref.va V(n_noi) + V(n_noi_pk)
+        h_pk = (noise.en_peak_gain * 1j * u) / (1.0 - u**2 + 1j * u / noise.en_peak_q)
+        base_psd = base_psd * (np.abs(1.0 + h_pk) ** 2)
+    return np.sqrt(base_psd).astype(np.float64)
 
 
 def integrate_noise_rms(

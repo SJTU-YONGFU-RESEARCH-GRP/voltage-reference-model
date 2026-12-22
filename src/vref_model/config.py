@@ -51,6 +51,9 @@ class VrefNoiseConfig:
     en_white_v_per_sqrt_hz: float = 10.0e-9
     en_flicker_1hz_v_per_sqrt_hz: float = 100.0e-9
     en_flicker_ef: float = 1.0
+    en_peak_gain: float = 0.0
+    en_peak_f0_hz: float = 10.0e3
+    en_peak_q: float = 1.5
     enable_noise: bool = True
     noise_seed: int = 1
 
@@ -87,8 +90,10 @@ class VrefConfig:
         psrr_dc_db: DC power-supply rejection ratio (dB).
         line_pole_hz: Line-regulation / PSRR pole (Hz).
         psrr_zero_hz: Optional PSRR feedthrough zero (Hz); when ``> 0``,
-            ``H_line(s) = k_line * (1 + s/wz) / (1 + s/wp)`` models realistic
-            PSRR roll-off at higher frequencies.
+            ``H_line(s) = k_line * ((1 + s/wz) / (1 + s/wp))**psrr_order``
+            models realistic high-frequency PSRR roll-off (``-20*N`` dB/dec).
+        psrr_order: Number of cascaded biproper PSRR zero/pole sections
+            (``1``..``3``, default ``1``).
         r_out_ohm: Small-signal output resistance (Ω).
         load_pole_hz: Output impedance pole (Hz).
         vdd_min_v: Minimum supply before dropout behavior.
@@ -118,6 +123,9 @@ class VrefConfig:
     psrr_dc_db: float = 80.0
     line_pole_hz: float = 100.0
     psrr_zero_hz: float = 0.0
+    psrr_order: int = 1
+    iq_a: float = 0.0
+    iq_tc_a_per_c: float = 0.0
     r_out_ohm: float = 0.5
     load_pole_hz: float = 1.0e6
     vdd_min_v: float = 1.5

@@ -94,6 +94,10 @@ def render_spectre_include(cfg: VrefConfig) -> str:
 {load_poly_block}
 + psrr_dc_db={_format_value(cfg.psrr_dc_db)}
 + line_pole_hz={_format_value(cfg.line_pole_hz)}
++ psrr_zero_hz={_format_value(cfg.psrr_zero_hz)}
++ psrr_order={int(cfg.psrr_order)}
++ iq_a={_format_value(cfg.iq_a)}
++ iq_tc_a_per_c={_format_value(cfg.iq_tc_a_per_c)}
 + r_out_ohm={_format_value(cfg.effective_r_out_ohm())}
 + load_pole_hz={_format_value(cfg.load_pole_hz)}
 + vdd_nom_v={_format_value(cfg.vdd_nom_v)}
