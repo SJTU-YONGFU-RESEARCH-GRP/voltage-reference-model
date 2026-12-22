@@ -206,13 +206,13 @@ module configurable_vref(vout, vdd, vss, en);
         // Implemented unconditionally via 2nd-order biproper laplace_nd for VACOMP-1840 compliance
         pk_w0 = 2.0 * `M_PI * max(EN_PEAK_F0_HZ, 1.0);
         pk_n[0] = 0.0;
-        pk_n[1] = EN_PEAK_GAIN / pk_w0;
+        pk_n[1] = ((EN_PEAK_GAIN > 0.0) ? EN_PEAK_GAIN : 1.0) / pk_w0;
         pk_n[2] = 0.0;
         pk_d[0] = 1.0;
         pk_d[1] = 1.0 / (max(EN_PEAK_Q, 0.05) * pk_w0);
         pk_d[2] = 1.0 / (pk_w0 * pk_w0);
         v_noi_pk = laplace_nd(V(n_noi, vss), pk_n, pk_d);
-        V(n_noi_pk, vss) <+ v_noi_pk;
+        V(n_noi_pk, vss) <+ (EN_PEAK_GAIN > 0.0) ? v_noi_pk : 0.0;
 
         // Quiescent supply current IQ(T) when enabled
         iq_now = (V(en, vss) > 0.5) ? max(0.0, IQ_A + IQ_TC_A_PER_C * delta_t) : 0.0;
