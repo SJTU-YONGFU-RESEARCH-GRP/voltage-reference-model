@@ -24,11 +24,12 @@ BENCHES = [
         "Vout (V)",
         "VREF Temperature Sweep",
         "linear",
+        1,
     ),
-    ("line_reg", "line_reg.csv", "VDD (V)", "Vout (V)", "VREF Line Regulation", "linear"),
-    ("load_reg", "load_reg.csv", "Iload (A)", "Vout (V)", "VREF Load Regulation", "linear"),
-    ("dropout", "dropout_sweep.csv", "VDD (V)", "Vout (V)", "VREF Dropout Sweep", "linear"),
-    ("psrr", "psrr.csv", "Frequency (Hz)", "PSRR (dB)", "VREF PSRR vs Frequency", "semilogx"),
+    ("line_reg", "line_reg.csv", "VDD (V)", "Vout (V)", "VREF Line Regulation", "linear", 1),
+    ("load_reg", "load_reg.csv", "Iload (A)", "Vout (V)", "VREF Load Regulation", "linear", 1),
+    ("dropout", "dropout_sweep.csv", "VDD (V)", "Vout (V)", "VREF Dropout Sweep", "linear", 1),
+    ("psrr", "psrr.csv", "Frequency (Hz)", "PSRR (dB)", "VREF PSRR vs Frequency", "semilogx", 1),
     (
         "noise_spectrum",
         "noise_spectrum.csv",
@@ -36,6 +37,7 @@ BENCHES = [
         "Noise Density (V/√Hz)",
         "VREF Output Noise Spectrum",
         "loglog",
+        1,
     ),
     (
         "startup",
@@ -44,11 +46,40 @@ BENCHES = [
         "Vout (V)",
         "VREF Enable Startup Transient",
         "linear",
+        1,
+    ),
+    ("zout", "zout.csv", "Frequency (Hz)", "|Zout| (Ω)", "VREF Output Impedance", "loglog", 1),
+    (
+        "load_step",
+        "load_step.csv",
+        "Time (s)",
+        "Vout (V)",
+        "VREF Load-Step Transient",
+        "linear",
+        2,
+    ),
+    (
+        "iq_shdn",
+        "iq_shdn.csv",
+        "Time (s)",
+        "Vout (V)",
+        "VREF Dynamic EN/SHDN Transient",
+        "linear",
+        2,
+    ),
+    (
+        "shunt_iv",
+        "shunt_iv.csv",
+        "Cathode Current IK (A)",
+        "Cathode Voltage VKA (V)",
+        "Shunt VREF Cathode I-V",
+        "semilogx",
+        1,
     ),
 ]
 
 
-def _load_xy(path: Path) -> tuple[np.ndarray, np.ndarray] | None:
+def _load_xy(path: Path, y_col: int = 1) -> tuple[np.ndarray, np.ndarray] | None:
     if not path.is_file():
         return None
     xs, ys = [], []
@@ -56,10 +87,10 @@ def _load_xy(path: Path) -> tuple[np.ndarray, np.ndarray] | None:
         r = csv.reader(fp)
         next(r, None)
         for row in r:
-            if len(row) >= 2:
+            if len(row) > y_col:
                 try:
                     xs.append(float(row[0]))
-                    ys.append(float(row[1]))
+                    ys.append(float(row[y_col]))
                 except ValueError:
                     continue
     if not xs:
@@ -81,11 +112,11 @@ def main() -> None:
     })
 
     count = 0
-    for stem, csv_name, xlabel, ylabel, title, scale in BENCHES:
+    for stem, csv_name, xlabel, ylabel, title, scale, y_col in BENCHES:
         fig, ax = plt.subplots(figsize=(11, 5.0))
         plotted = 0
         for idx, eng in enumerate(ENGINES):
-            xy = _load_xy(root / "outputs" / eng / csv_name)
+            xy = _load_xy(root / "outputs" / eng / csv_name, y_col=y_col)
             if xy is None:
                 continue
             x, y = xy

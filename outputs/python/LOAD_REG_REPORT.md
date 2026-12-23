@@ -1,6 +1,6 @@
 # Load Regulation
 
-- **Generated:** 2026-12-23 17:10:03 UTC
+- **Generated:** 2026-12-23 18:11:14 UTC
 - **Engine:** Python macromodel
 
 ## Metrics

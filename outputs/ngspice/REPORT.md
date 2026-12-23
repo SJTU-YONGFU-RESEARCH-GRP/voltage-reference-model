@@ -1,18 +1,22 @@
 # voltage-reference-model — ngspice
 
 - **Engine:** `ngspice`
-- **Generated:** 2026-12-23 17:10:22 UTC
+- **Generated:** 2026-12-23 18:11:48 UTC
 - **Output directory:** `ngspice/`
 
 ## Bench reports
 
 - [DROPOUT](DROPOUT_REPORT.md)
+- [IQ SHDN](IQ_SHDN_REPORT.md)
 - [LINE REG](LINE_REG_REPORT.md)
 - [LOAD REG](LOAD_REG_REPORT.md)
+- [LOAD STEP](LOAD_STEP_REPORT.md)
 - [NOISE](NOISE_REPORT.md)
 - [PSRR](PSRR_REPORT.md)
+- [SHUNT IV](SHUNT_IV_REPORT.md)
 - [STARTUP](STARTUP_REPORT.md)
 - [TEMP](TEMP_REPORT.md)
+- [ZOUT](ZOUT_REPORT.md)
 
 ## Figures
 
@@ -43,6 +47,18 @@
 ![Dropout voltage](dropout_sweep.svg)
 
 *Dropout voltage*
+
+![Output impedance](zout.svg)
+
+*Output impedance*
+
+![Load-step transient](load_step.svg)
+
+*Load-step transient*
+
+![IQ and dynamic EN/SHDN](iq_shdn.svg)
+
+*IQ and dynamic EN/SHDN*
 
 ## Cross-engine comparison
 
@@ -111,6 +127,39 @@ Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../CO
 | `dropout_v` | 1.31517 |
 | `source` | ngspice |
 | `vdd_min_v` | 1.5 |
+
+### Zout
+
+| Metric | Value |
+| --- | --- |
+| `c_load_f` | 0 |
+| `f_peak_hz` | 1 |
+| `r_esr_ohm` | 0 |
+| `source` | ngspice |
+| `zout_dc_ohm` | 0.5 |
+| `zout_peak_ohm` | 0.5 |
+
+### Load Step
+
+| Metric | Value |
+| --- | --- |
+| `c_load_f` | 1e-06 |
+| `i_step_a` | 0.005 |
+| `overshoot_v` | 0 |
+| `r_esr_ohm` | 0.2 |
+| `source` | ngspice |
+| `t_recover_s` | 2.81843e-06 |
+| `undershoot_v` | 0.0025 |
+
+### Iq Shdn
+
+| Metric | Value |
+| --- | --- |
+| `iq_nom_a` | 0 |
+| `iq_shdn_a` | -0 |
+| `source` | ngspice |
+| `t_off_s` | 4.60507e-05 |
+| `t_on_s` | 0.000115108 |
 
 ## Data files
 

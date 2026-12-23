@@ -1,6 +1,6 @@
 # Load Regulation
 
-- **Generated:** 2026-12-23 17:10:49 UTC
+- **Generated:** 2026-12-23 18:12:22 UTC
 - **Engine:** Cadence Spectre
 
 ## Metrics

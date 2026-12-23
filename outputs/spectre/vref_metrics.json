@@ -39,5 +39,35 @@
     "dropout_v": 1.3150240000000002,
     "vdd_min_v": 1.5,
     "source": "spectre"
+  },
+  "zout": {
+    "zout_dc_ohm": 0.49999999999975003,
+    "zout_peak_ohm": 0.49999999999975003,
+    "f_peak_hz": 1.0,
+    "c_load_f": 0.0,
+    "r_esr_ohm": 0.0,
+    "source": "spectre"
+  },
+  "load_step": {
+    "undershoot_v": 0.002500000000000835,
+    "overshoot_v": 0.0,
+    "t_recover_s": 2.8170419338076195e-06,
+    "i_step_a": 0.005,
+    "c_load_f": 1e-06,
+    "r_esr_ohm": 0.2,
+    "source": "spectre"
+  },
+  "iq_shdn": {
+    "iq_nom_a": 0.0,
+    "iq_shdn_a": -0.0,
+    "t_on_s": 0.00011511849691963477,
+    "t_off_s": 4.604463481636047e-05,
+    "source": "spectre"
+  },
+  "shunt_iv": {
+    "vka_at_10ma_v": 2.4971473694290642,
+    "vka_knee_v": 2.49504003629297,
+    "z_ka_dc_ohm": 0.21879925247433124,
+    "source": "spectre"
   }
 }

@@ -69,6 +69,11 @@ def compare_engine_metrics(
         "noise.flicker_corner_hz",
         "startup.t_settle_s",
         "dropout.dropout_v",
+        "zout.zout_dc_ohm",
+        "load_step.undershoot_v",
+        "iq_shdn.t_on_s",
+        "shunt_iv.vka_at_10ma_v",
+        "shunt_iv.z_ka_dc_ohm",
     ),
     rtol: float = DEFAULT_REL_TOL,
 ) -> CompareResult:

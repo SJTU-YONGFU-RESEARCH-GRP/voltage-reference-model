@@ -1,6 +1,6 @@
 # Temperature Coefficient
 
-- **Generated:** 2026-12-23 17:10:01 UTC
+- **Generated:** 2026-12-23 18:11:11 UTC
 - **Engine:** Python macromodel
 
 ## Metrics

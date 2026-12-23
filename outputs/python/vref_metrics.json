@@ -39,5 +39,35 @@
     "dropout_v": 1.3151662890673967,
     "vdd_min_v": 1.5,
     "source": "python"
+  },
+  "zout": {
+    "zout_dc_ohm": 0.49999999999975,
+    "zout_peak_ohm": 0.49999999999975,
+    "f_peak_hz": 1.0,
+    "c_load_f": 0.0,
+    "r_esr_ohm": 0.0,
+    "source": "python"
+  },
+  "load_step": {
+    "undershoot_v": 0.0024999999999999467,
+    "overshoot_v": 0.0,
+    "t_recover_s": 2.8173585654340297e-06,
+    "i_step_a": 0.005,
+    "c_load_f": 1e-06,
+    "r_esr_ohm": 0.2,
+    "source": "python"
+  },
+  "iq_shdn": {
+    "iq_nom_a": 0.0,
+    "iq_shdn_a": 0.0,
+    "t_on_s": 0.00011522606711110206,
+    "t_off_s": 4.59941473295722e-05,
+    "source": "python"
+  },
+  "shunt_iv": {
+    "vka_at_10ma_v": 2.49714630728825,
+    "vka_knee_v": 2.4950405879149966,
+    "z_ka_dc_ohm": 0.21879622307203014,
+    "source": "python"
   }
 }

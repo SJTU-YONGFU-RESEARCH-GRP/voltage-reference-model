@@ -1,7 +1,7 @@
 # voltage-reference-model — simulation report
 
-- **Generated:** 2026-12-23 17:11:52 UTC
-- **Output root:** `/projects/linminwei/orca/workspaces/datasheet-lab/vref-p0-engines/models/voltage-reference-model/outputs`
+- **Generated:** 2026-12-23 18:14:01 UTC
+- **Output root:** `/projects/linminwei/datasheet-lab/models/voltage-reference-model/outputs`
 - **Reference engine:** `python`
 
 ## Engine reports
@@ -43,3 +43,15 @@
 ![Dropout voltage](python/dropout_sweep.svg)
 
 *Dropout voltage*
+
+![Output impedance](python/zout.svg)
+
+*Output impedance*
+
+![Load-step transient](python/load_step.svg)
+
+*Load-step transient*
+
+![IQ and dynamic EN/SHDN](python/iq_shdn.svg)
+
+*IQ and dynamic EN/SHDN*

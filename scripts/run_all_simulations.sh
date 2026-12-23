@@ -14,6 +14,10 @@ BENCH_SCRIPTS=(
     run_noise.py
     run_startup.py
     run_dropout.py
+    run_zout.py
+    run_load_step.py
+    run_iq_shdn.py
+    run_shunt_iv.py
 )
 
 usage() {
