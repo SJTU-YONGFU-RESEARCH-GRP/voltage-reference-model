@@ -108,6 +108,10 @@ def render_spectre_include(cfg: VrefConfig) -> str:
 + en_white_v_per_sqrt_hz={_format_value(cfg.noise.en_white_v_per_sqrt_hz)}
 + en_flicker_1hz_v_per_sqrt_hz={_format_value(cfg.noise.en_flicker_1hz_v_per_sqrt_hz)}
 + en_flicker_ef={_format_value(cfg.noise.en_flicker_ef)}
++ en_peak_gain={_format_value(cfg.noise.en_peak_gain)}
++ en_peak_f0_hz={_format_value(cfg.noise.en_peak_f0_hz)}
++ en_peak_q={_format_value(cfg.noise.en_peak_q)}
++ en_lp_pole_hz={_format_value(cfg.noise.en_lp_pole_hz)}
 + enable_noise={1 if cfg.noise.enabled else 0}
 """
 
