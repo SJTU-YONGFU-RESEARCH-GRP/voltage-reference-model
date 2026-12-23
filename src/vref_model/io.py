@@ -64,6 +64,34 @@ def read_ngspice_wrdata_real(path: Path) -> tuple[NDArray[np.float64], NDArray[n
     return x, y
 
 
+def read_ngspice_wrdata_multi(
+    path: Path,
+    num_signals: int,
+) -> tuple[NDArray[np.float64], list[NDArray[np.float64]]]:
+    """Parse a multi-signal ngspice ``wrdata`` file with ``wr_singlescale`` enabled."""
+    if not path.is_file():
+        raise FileNotFoundError(f"ngspice wrdata file missing: {path}")
+    expected_cols = 1 + int(num_signals)
+    rows: list[list[float]] = []
+    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = raw_line.split()
+        if len(parts) < expected_cols:
+            continue
+        try:
+            vals = [float(p) for p in parts[:expected_cols]]
+        except ValueError:
+            continue
+        rows.append(vals)
+    if not rows:
+        raise ValueError(f"no numeric rows in ngspice wrdata: {path}")
+    arr = np.asarray(rows, dtype=np.float64)
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"non-finite values in ngspice wrdata: {path}")
+    x = arr[:, 0]
+    signals = [arr[:, col] for col in range(1, expected_cols)]
+    return x, signals
+
+
 def read_ngspice_wrdata_complex(
     path: Path,
 ) -> tuple[NDArray[np.float64], NDArray[np.complex128]]:

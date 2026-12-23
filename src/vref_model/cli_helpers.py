@@ -56,6 +56,12 @@ def add_vref_args(parser: argparse.ArgumentParser) -> None:
         "--load-reg-v-per-a", type=float, default=0.5, help="Load regulation (V/A)."
     )
     parser.add_argument(
+        "--load-reg-sink-v-per-a",
+        type=float,
+        default=-1.0,
+        help="Optional asymmetric sink load regulation (V/A; <0 for symmetric).",
+    )
+    parser.add_argument(
         "--load-reg2-v-per-a2",
         type=float,
         default=0.0,
@@ -70,6 +76,12 @@ def add_vref_args(parser: argparse.ArgumentParser) -> None:
             "comma-separated (V/A³, V/A⁴, ...)."
         ),
     )
+    parser.add_argument(
+        "--isc-src-a", type=float, default=0.0, help="Short-circuit source current limit (A)."
+    )
+    parser.add_argument(
+        "--isc-sink-a", type=float, default=0.0, help="Short-circuit sink current limit (A)."
+    )
     parser.add_argument("--psrr-dc-db", type=float, default=80.0, help="DC PSRR (dB).")
     parser.add_argument("--line-pole-hz", type=float, default=100.0, help="Line/PSRR pole (Hz).")
     parser.add_argument("--psrr-zero-hz", type=float, default=0.0, help="Optional PSRR zero (Hz).")
@@ -80,19 +92,67 @@ def add_vref_args(parser: argparse.ArgumentParser) -> None:
         default=0.0,
         help="Optional thermal-DC / AC PSRR decoupling corner (Hz).",
     )
+    parser.add_argument("--iq-a", type=float, default=0.0, help="Quiescent supply current (A).")
+    parser.add_argument(
+        "--iq-tc-a-per-c", type=float, default=0.0, help="IQ temperature coefficient (A/°C)."
+    )
+    parser.add_argument(
+        "--iq-vdd-a-per-v", type=float, default=0.0, help="IQ supply sensitivity (A/V)."
+    )
+    parser.add_argument(
+        "--iq-shdn-a", type=float, default=0.0, help="Shutdown supply current (A)."
+    )
     parser.add_argument("--r-out-ohm", type=float, default=0.5, help="Output resistance (Ω).")
     parser.add_argument(
         "--load-pole-hz", type=float, default=1.0e6, help="Output impedance pole (Hz)."
+    )
+    parser.add_argument(
+        "--z-out-zero-hz",
+        type=float,
+        default=0.0,
+        help="Optional inductive output impedance zero (Hz).",
     )
     parser.add_argument(
         "--vdd-min-v", type=float, default=1.5, help="Dropout supply threshold (V)."
     )
     parser.add_argument("--v-headroom-v", type=float, default=0.3, help="Dropout headroom (V).")
     parser.add_argument(
+        "--v-dropout-smooth-v",
+        type=float,
+        default=0.0,
+        help="Optional C-infinity dropout smoothing width (V).",
+    )
+    parser.add_argument(
         "--tau-start-s", type=float, default=50e-6, help="Startup time constant (s)."
     )
     parser.add_argument(
+        "--tau-shdn-s", type=float, default=20e-6, help="Shutdown time constant (s)."
+    )
+    parser.add_argument(
+        "--v-en-th-v", type=float, default=0.5, help="Enable threshold voltage (V)."
+    )
+    parser.add_argument(
+        "--enable-dynamic-en",
+        action="store_true",
+        help="Enable dynamic EN/SHDN RC state machine.",
+    )
+    parser.add_argument(
         "--v-init-v", type=float, default=0.0, help="Initial output before enable (V)."
+    )
+    parser.add_argument(
+        "--thermal-hyst-ppm", type=float, default=0.0, help="Thermal hysteresis (ppm)."
+    )
+    parser.add_argument(
+        "--thermal-hyst-dir", type=float, default=0.0, help="Thermal hysteresis direction (-1..1)."
+    )
+    parser.add_argument(
+        "--ltd-ppm-per-sqrt-khr",
+        type=float,
+        default=0.0,
+        help="Long-term drift (ppm/sqrt(khr)).",
+    )
+    parser.add_argument(
+        "--operating-hours", type=float, default=0.0, help="Cumulative operating hours."
     )
     parser.add_argument(
         "--rail-mode",
@@ -178,19 +238,35 @@ def build_vref_config(args: argparse.Namespace) -> VrefConfig:
         line_reg2_v_per_v2=0.0 if ideal else args.line_reg2_v_per_v2,
         line_reg_poly_v=() if ideal else _parse_poly_arg(args.line_reg_poly_v),
         load_reg_v_per_a=0.0 if ideal else args.load_reg_v_per_a,
+        load_reg_sink_v_per_a=-1.0 if ideal else args.load_reg_sink_v_per_a,
         load_reg2_v_per_a2=0.0 if ideal else args.load_reg2_v_per_a2,
         load_reg_poly_v=() if ideal else _parse_poly_arg(args.load_reg_poly_v),
+        isc_src_a=0.0 if ideal else args.isc_src_a,
+        isc_sink_a=0.0 if ideal else args.isc_sink_a,
         psrr_dc_db=200.0 if ideal else args.psrr_dc_db,
         line_pole_hz=args.line_pole_hz,
         psrr_zero_hz=0.0 if ideal else args.psrr_zero_hz,
         psrr_order=1 if ideal else args.psrr_order,
         line_psrr_split_hz=0.0 if ideal else args.line_psrr_split_hz,
+        iq_a=0.0 if ideal else args.iq_a,
+        iq_tc_a_per_c=0.0 if ideal else args.iq_tc_a_per_c,
+        iq_vdd_a_per_v=0.0 if ideal else args.iq_vdd_a_per_v,
+        iq_shdn_a=0.0 if ideal else args.iq_shdn_a,
         r_out_ohm=args.r_out_ohm,
         load_pole_hz=args.load_pole_hz,
+        z_out_zero_hz=0.0 if ideal else args.z_out_zero_hz,
         vdd_min_v=args.vdd_min_v,
         v_headroom_v=args.v_headroom_v,
+        v_dropout_smooth_v=0.0 if ideal else args.v_dropout_smooth_v,
         tau_start_s=args.tau_start_s,
+        tau_shdn_s=args.tau_shdn_s,
+        v_en_th_v=args.v_en_th_v,
+        enable_dynamic_en=bool(getattr(args, "enable_dynamic_en", False)),
         v_init_v=args.v_init_v,
+        thermal_hyst_ppm=0.0 if ideal else args.thermal_hyst_ppm,
+        thermal_hyst_dir=0.0 if ideal else args.thermal_hyst_dir,
+        ltd_ppm_per_sqrt_khr=0.0 if ideal else args.ltd_ppm_per_sqrt_khr,
+        operating_hours=0.0 if ideal else args.operating_hours,
         rail_mode=RailMode(args.rail_mode),
         rail_mismatch_frac=0.0 if ideal else args.rail_mismatch_frac,
         noise=noise,

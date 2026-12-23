@@ -1,9 +1,14 @@
-// Configurable voltage reference — unified behavioral macromodel.
+// Configurable voltage reference — unified behavioral macromodel (4-pin Series).
 //
 // DC: Vout = Vnom*(1+offset) + sum_k TC_k*(T-T0)^k
-//              + sum_k LINE_k*(Vdd-Vdd_nom)^k - sum_k LOAD_k*Iload^k
-// Dropout: when Vdd < VDD_MIN_V, Vout = min(Vout_dc, Vdd - V_HEADROOM_V)
-// Startup: exponential approach with TAU_START_S (active only in tran)
+//              + sum_k LINE_k*(Vdd-Vdd_nom)^k - v_load(Iload)
+//              + v_drift(hyst, LTD) - v_clamp_src + v_clamp_sink
+// Dropout:
+//   V_DROPOUT_SMOOTH_V <= 0: when Vdd < VDD_MIN_V, min(Vout_dc, Vdd - V_HEADROOM_V)
+//   V_DROPOUT_SMOOTH_V >  0: C-infinity softmin with Vdd - V_HEADROOM_V
+// Startup / EN state-machine:
+//   ENABLE_DYNAMIC_EN <= 0.5: v0.5.0 $abstime exponential startup (tran only)
+//   ENABLE_DYNAMIC_EN >  0.5: dynamic RC state node n_en_st with TAU_START_S / TAU_SHDN_S
 // PSRR AC feedthrough (strictly biproper cascade, zero DC double-counting):
 //   H_psrr(s)  = ((1 + s/wz) / (1 + s/wp))^PSRR_ORDER         [if PSRR_ZERO_HZ > 0]
 //              = 1 / (1 + s/wp)                               [if PSRR_ZERO_HZ <= 0]
@@ -12,8 +17,8 @@
 //   When LINE_PSRR_SPLIT_HZ > 0 (decoupled thermal-DC line reg & AC PSRR):
 //     H_ac(s)  = (k_dc - k_psrr) * (1 / (1 + s/w_split) - 1) + k_psrr * (H_psrr(s) - 1)
 // Output impedance AC shaping (zero DC double-counting):
-//   v_zout_ac  = laplace_nd(r_out_eff * iload, [0, -1/wp_load], [1, 1/wp_load])
-//   When R_OUT_OHM == LOAD_REG_V_PER_A, Z_out(s) = R_OUT_OHM / (1 + s/wp_load).
+//   Z_out_zero_hz <= 0: Z_out(s) = R_OUT_OHM / (1 + s/wp_load)
+//   Z_out_zero_hz >  0: Z_out(s) = R_OUT_OHM * (1 + s/wz_out) / (1 + s/wp_load)
 // Noise: ground-referenced internal node n_noi injected as voltage noise.
 
 `include "constants.vams"
@@ -22,19 +27,23 @@
 (* instance_parameter_list = {V_NOM_V, OFFSET_FRAC, TC1_PPM_PER_C, TC2_V_PER_C2,
     TC3_V_PER_C3, TC4_V_PER_C4, TC5_V_PER_C5, TC6_V_PER_C6, T0_C,
     LINE_REG_V_PER_V, LINE2_V_PER_V2, LINE3_V_PER_V3, LINE4_V_PER_V4,
-    LINE5_V_PER_V5, LINE6_V_PER_V6, LOAD_REG_V_PER_A, LOAD2_V_PER_A2,
-    LOAD3_V_PER_A3, LOAD4_V_PER_A4, LOAD5_V_PER_A5, LOAD6_V_PER_A6,
-    PSRR_DC_DB, LINE_POLE_HZ, PSRR_ZERO_HZ, PSRR_ORDER, LINE_PSRR_SPLIT_HZ,
-    IQ_A, IQ_TC_A_PER_C, R_OUT_OHM, LOAD_POLE_HZ,
-    VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V, TAU_START_S, V_INIT_V,
-    EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF,
-    EN_PEAK_GAIN, EN_PEAK_F0_HZ, EN_PEAK_Q, EN_LP_POLE_HZ, ENABLE_NOISE} *)
+    LINE5_V_PER_V5, LINE6_V_PER_V6, LOAD_REG_V_PER_A, LOAD_REG_SINK_V_PER_A,
+    LOAD2_V_PER_A2, LOAD3_V_PER_A3, LOAD4_V_PER_A4, LOAD5_V_PER_A5, LOAD6_V_PER_A6,
+    ISC_SRC_A, ISC_SINK_A, PSRR_DC_DB, LINE_POLE_HZ, PSRR_ZERO_HZ, PSRR_ORDER,
+    LINE_PSRR_SPLIT_HZ, IQ_A, IQ_TC_A_PER_C, IQ_VDD_A_PER_V, IQ_SHDN_A,
+    R_OUT_OHM, LOAD_POLE_HZ, Z_OUT_ZERO_HZ, VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V,
+    V_DROPOUT_SMOOTH_V, TAU_START_S, TAU_SHDN_S, V_EN_TH_V, ENABLE_DYNAMIC_EN,
+    V_INIT_V, THERMAL_HYST_PPM, THERMAL_HYST_DIR, LTD_PPM_PER_SQRT_KHR,
+    OPERATING_HOURS, EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ,
+    EN_FLICKER_EF, EN_PEAK_GAIN, EN_PEAK_F0_HZ, EN_PEAK_Q, EN_LP_POLE_HZ,
+    ENABLE_NOISE} *)
 module configurable_vref(vout, vdd, vss, en);
 
     input vdd, vss, en;
     electrical vdd, vss, en;
     output vout;
     electrical vout;
+    electrical n_en_st;
     electrical n_noi;
     electrical n_noi_pk;
     electrical n_noi_lp;
@@ -55,11 +64,14 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real LINE5_V_PER_V5 = 0.0;
     parameter real LINE6_V_PER_V6 = 0.0;
     parameter real LOAD_REG_V_PER_A = 0.5;
+    parameter real LOAD_REG_SINK_V_PER_A = -1.0;
     parameter real LOAD2_V_PER_A2 = 0.0;
     parameter real LOAD3_V_PER_A3 = 0.0;
     parameter real LOAD4_V_PER_A4 = 0.0;
     parameter real LOAD5_V_PER_A5 = 0.0;
     parameter real LOAD6_V_PER_A6 = 0.0;
+    parameter real ISC_SRC_A = 0.0;
+    parameter real ISC_SINK_A = 0.0;
     parameter real PSRR_DC_DB = 80.0;
     parameter real LINE_POLE_HZ = 100.0;
     parameter real PSRR_ZERO_HZ = 0.0;
@@ -67,13 +79,24 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real LINE_PSRR_SPLIT_HZ = 0.0;
     parameter real IQ_A = 0.0;
     parameter real IQ_TC_A_PER_C = 0.0;
+    parameter real IQ_VDD_A_PER_V = 0.0;
+    parameter real IQ_SHDN_A = 0.0;
     parameter real R_OUT_OHM = 0.5;
     parameter real LOAD_POLE_HZ = 1.0e6;
+    parameter real Z_OUT_ZERO_HZ = 0.0;
     parameter real VDD_NOM_V = 1.8;
     parameter real VDD_MIN_V = 1.5;
     parameter real V_HEADROOM_V = 0.3;
+    parameter real V_DROPOUT_SMOOTH_V = 0.0;
     parameter real TAU_START_S = 50.0e-6;
+    parameter real TAU_SHDN_S = 20.0e-6;
+    parameter real V_EN_TH_V = 0.5;
+    parameter real ENABLE_DYNAMIC_EN = 0.0;
     parameter real V_INIT_V = 0.0;
+    parameter real THERMAL_HYST_PPM = 0.0;
+    parameter real THERMAL_HYST_DIR = 0.0;
+    parameter real LTD_PPM_PER_SQRT_KHR = 0.0;
+    parameter real OPERATING_HOURS = 0.0;
     parameter real EN_WHITE_V_PER_SQRT_HZ = 10.0e-9;
     parameter real EN_FLICKER_1HZ_V_PER_SQRT_HZ = 100.0e-9;
     parameter real EN_FLICKER_EF = 1.0;
@@ -91,14 +114,32 @@ module configurable_vref(vout, vdd, vss, en);
     real delta_vdd;
     real delta_vdd2;
     real delta_vdd3;
+    real iload;
     real iload2;
     real iload3;
+    real w_src;
+    real r_load_lin;
+    real sig_src;
+    real x_src;
+    real sp_src;
+    real v_clamp_src;
+    real sig_sink;
+    real x_sink;
+    real sp_sink;
+    real v_clamp_sink;
+    real v_drift;
     real v_temp;
     real v_line_dc;
     real v_load;
     real v_dc;
+    real v_ceil;
+    real sig_do;
+    real v_diff;
     real v_limited;
-    real iload;
+    real en_act;
+    real tau_on_eff;
+    real tau_off_eff;
+    real tau_eff;
     real alpha;
     real v_startup;
     real psrr_linear;
@@ -108,11 +149,11 @@ module configurable_vref(vout, vdd, vss, en);
     real v_ps_s2;
     real v_ps_s3;
     real v_line_ac;
+    real iq_on;
     real iq_now;
     real pk_w0;
     real pk_n[0:2];
     real pk_d[0:2];
-    real v_noi_raw;
     real v_noi_pk;
     real v_noi_tot;
     real lp_w;
@@ -127,7 +168,10 @@ module configurable_vref(vout, vdd, vss, en);
     real v_sp_lp;
     real v_line_split_ac;
     real r_out_eff;
+    real v_zout_in;
     real wp_load;
+    real wz_out;
+    real zout_c1;
     real zout_n[0:1];
     real zout_d[0:1];
     real v_zout_raw;
@@ -162,27 +206,79 @@ module configurable_vref(vout, vdd, vss, en);
                + LINE5_V_PER_V5 * delta_vdd3 * delta_vdd2
                + LINE6_V_PER_V6 * delta_vdd3 * delta_vdd3;
 
-        v_load = LOAD_REG_V_PER_A * iload
+        if (LOAD_REG_SINK_V_PER_A >= 0.0) begin
+            w_src = 0.5 * (1.0 + tanh(iload / 1.0e-5));
+            r_load_lin = w_src * LOAD_REG_V_PER_A + (1.0 - w_src) * LOAD_REG_SINK_V_PER_A;
+        end else begin
+            r_load_lin = LOAD_REG_V_PER_A;
+        end
+
+        v_load = r_load_lin * iload
                + LOAD2_V_PER_A2 * iload2
                + LOAD3_V_PER_A3 * iload3
                + LOAD4_V_PER_A4 * iload3 * iload
                + LOAD5_V_PER_A5 * iload3 * iload2
                + LOAD6_V_PER_A6 * iload3 * iload3;
 
-        v_dc = v_nom_trim + v_temp + v_line_dc - v_load;
-
-        if (V(vdd, vss) < VDD_MIN_V)
-            v_limited = min(v_dc, V(vdd, vss) - V_HEADROOM_V);
-        else
-            v_limited = v_dc;
-
-        if (V(en, vss) > 0.5) begin
-            if (analysis("tran"))
-                alpha = 1.0 - exp(-$abstime / max(TAU_START_S, 1.0e-30));
-            else
-                alpha = 1.0;
+        if (ISC_SRC_A > 0.0) begin
+            sig_src = max(0.02 * ISC_SRC_A, 1.0e-6);
+            x_src = (iload - ISC_SRC_A) / sig_src;
+            sp_src = max(x_src, 0.0) + ln(1.0 + exp(-abs(x_src)));
+            v_clamp_src = 500.0 * sig_src * sp_src;
         end else begin
-            alpha = 0.0;
+            v_clamp_src = 0.0;
+        end
+
+        if (ISC_SINK_A > 0.0) begin
+            sig_sink = max(0.02 * ISC_SINK_A, 1.0e-6);
+            x_sink = (-iload - ISC_SINK_A) / sig_sink;
+            sp_sink = max(x_sink, 0.0) + ln(1.0 + exp(-abs(x_sink)));
+            v_clamp_sink = 500.0 * sig_sink * sp_sink;
+        end else begin
+            v_clamp_sink = 0.0;
+        end
+
+        v_drift = (THERMAL_HYST_PPM * THERMAL_HYST_DIR
+                   + LTD_PPM_PER_SQRT_KHR * sqrt(max(OPERATING_HOURS, 0.0) / 1000.0))
+                  * 1.0e-6 * V_NOM_V;
+
+        v_dc = v_nom_trim + v_temp + v_line_dc - v_load + v_drift - v_clamp_src + v_clamp_sink;
+        if (ISC_SRC_A > 0.0 && v_dc < 0.0)
+            v_dc = 0.0;
+        if (ISC_SINK_A > 0.0 && v_dc > V(vdd, vss))
+            v_dc = V(vdd, vss);
+
+        if (V_DROPOUT_SMOOTH_V > 0.0) begin
+            v_ceil = V(vdd, vss) - V_HEADROOM_V;
+            sig_do = V_DROPOUT_SMOOTH_V;
+            v_diff = abs(v_dc - v_ceil);
+            v_limited = 0.5 * (v_dc + v_ceil - v_diff)
+                      - sig_do * ln(1.0 + exp(-v_diff / sig_do));
+        end else if (V(vdd, vss) < VDD_MIN_V) begin
+            v_limited = min(v_dc, V(vdd, vss) - V_HEADROOM_V);
+        end else begin
+            v_limited = v_dc;
+        end
+
+        en_act = 0.5 * (1.0 + tanh((V(en, vss) - V_EN_TH_V) / 0.02));
+        tau_on_eff = max(TAU_START_S, 1.0e-30);
+        tau_off_eff = (TAU_SHDN_S > 0.0) ? TAU_SHDN_S : tau_on_eff;
+        tau_eff = en_act * tau_on_eff + (1.0 - en_act) * tau_off_eff;
+
+        if (ENABLE_DYNAMIC_EN > 0.5) begin
+            I(n_en_st, vss) <+ (1.0e-9 / tau_eff) * (V(n_en_st, vss) - en_act)
+                             + ddt(1.0e-9 * V(n_en_st, vss));
+            alpha = min(1.0, max(0.0, V(n_en_st, vss)));
+        end else begin
+            I(n_en_st, vss) <+ 1.0e-3 * (V(n_en_st, vss) - en_act);
+            if (V(en, vss) > 0.5) begin
+                if (analysis("tran"))
+                    alpha = 1.0 - exp(-$abstime / max(TAU_START_S, 1.0e-30));
+                else
+                    alpha = 1.0;
+            end else begin
+                alpha = 0.0;
+            end
         end
 
         v_startup = v_limited * alpha + V_INIT_V * (1.0 - alpha);
@@ -226,15 +322,20 @@ module configurable_vref(vout, vdd, vss, en);
             : 0.0;
         v_line_ac = v_line_ac + v_line_split_ac;
 
-        // AC-only output impedance pole shaping (unconditional laplace_nd, zero DC double-counting)
+        // AC-only output impedance pole/zero shaping (unconditional laplace_nd, zero DC double-counting)
         r_out_eff = (R_OUT_OHM > 0.0) ? R_OUT_OHM : 0.0;
+        v_zout_in = (LOAD_REG_SINK_V_PER_A >= 0.0) ? (r_load_lin * iload) : (r_out_eff * iload);
         wp_load = 2.0 * `M_PI * max(LOAD_POLE_HZ, 1.0);
+        wz_out = (Z_OUT_ZERO_HZ > 0.0) ? (2.0 * `M_PI * Z_OUT_ZERO_HZ) : 1.0;
+        zout_c1 = (Z_OUT_ZERO_HZ > 0.0) ? ((1.0 / wz_out) - (1.0 / wp_load)) : (-1.0 / wp_load);
         zout_n[0] = 0.0;
-        zout_n[1] = -1.0 / wp_load;
+        zout_n[1] = (abs(zout_c1) > 1.0e-30) ? zout_c1 : (-1.0 / wp_load);
         zout_d[0] = 1.0;
         zout_d[1] = 1.0 / wp_load;
-        v_zout_raw = laplace_nd(r_out_eff * iload, zout_n, zout_d);
-        v_zout_ac = (R_OUT_OHM > 0.0 && LOAD_POLE_HZ > 0.0) ? v_zout_raw : 0.0;
+        v_zout_raw = laplace_nd(v_zout_in, zout_n, zout_d);
+        v_zout_ac = (R_OUT_OHM > 0.0 && LOAD_POLE_HZ > 0.0 && abs(zout_c1) > 1.0e-30)
+            ? v_zout_raw
+            : 0.0;
 
         // Ground-referenced voltage noise node with optional 2nd-order resonance peaking
         if (ENABLE_NOISE > 0.5) begin
@@ -269,8 +370,9 @@ module configurable_vref(vout, vdd, vss, en);
         v_noi_lp = laplace_nd(v_noi_tot, lp_n, lp_d);
         V(n_noi_lp, vss) <+ (EN_LP_POLE_HZ > 0.0) ? v_noi_lp : v_noi_tot;
 
-        // Quiescent supply current IQ(T) when enabled
-        iq_now = (V(en, vss) > 0.5) ? max(0.0, IQ_A + IQ_TC_A_PER_C * delta_t) : 0.0;
+        // Quiescent supply current IQ(Vdd, T, EN) + IQ_SHDN_A
+        iq_on = max(0.0, IQ_A + IQ_TC_A_PER_C * delta_t + IQ_VDD_A_PER_V * delta_vdd);
+        iq_now = en_act * iq_on + (1.0 - en_act) * max(0.0, IQ_SHDN_A);
         I(vdd, vss) <+ iq_now;
 
         V(vout, vss) <+ v_startup + v_line_ac - v_zout_ac + V(n_noi_lp, vss);

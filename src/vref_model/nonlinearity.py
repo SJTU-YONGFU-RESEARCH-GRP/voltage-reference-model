@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -68,6 +70,9 @@ def line_delta_v(cfg: VrefConfig, delta_vdd: float) -> float:
 def load_delta_v(cfg: VrefConfig, iload_a: float) -> float:
     """Return load-dependent voltage droop (V).
 
+    Supports optional asymmetric source/sink linear slope when
+    ``cfg.load_reg_sink_v_per_a >= 0.0``.
+
     Args:
         cfg: Reference configuration.
         iload_a: Load current sourced from the reference (A).
@@ -75,9 +80,14 @@ def load_delta_v(cfg: VrefConfig, iload_a: float) -> float:
     Returns:
         Subtracted output voltage due to load-regulation nonlinearity (V).
     """
+    if cfg.load_reg_sink_v_per_a >= 0.0:
+        w_src = 0.5 * (1.0 + math.tanh(iload_a / 1.0e-5))
+        r_lin = w_src * cfg.load_reg_v_per_a + (1.0 - w_src) * cfg.load_reg_sink_v_per_a
+    else:
+        r_lin = cfg.load_reg_v_per_a
     return _poly_contribution(
         iload_a,
-        linear=cfg.load_reg_v_per_a,
+        linear=r_lin,
         quad=cfg.load_reg2_v_per_a2,
         poly=cfg.load_reg_poly_v,
     )
@@ -142,6 +152,10 @@ def load_spice_expression(iload_expr: str, cfg: VrefConfig) -> str:
         poly=cfg.load_reg_poly_v,
         subtract=True,
     )
+    if cfg.load_reg_sink_v_per_a >= 0.0:
+        w_src = f"(0.5*(1.0 + tanh(({iload_expr})/1.0e-5)))"
+        r_lin = f"({w_src}*LOAD1 + (1.0 - {w_src})*LOAD_SINK)"
+        terms[0] = f"- {r_lin}*({iload_expr})"
     return " ".join(terms)
 
 
