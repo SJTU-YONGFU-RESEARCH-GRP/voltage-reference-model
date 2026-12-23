@@ -2,21 +2,21 @@
 
 [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-green?logo=creativecommons&logoColor=white)](https://creativecommons.org/licenses/by/4.0/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776ab?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![Version](https://img.shields.io/badge/version-0.4.0-blue?logo=semver&logoColor=white)](CHANGELOG.md)
-[![Verilog-A](https://img.shields.io/badge/HDL-Verilog--A-00599C)](#veriloga-macromodel-configurable_vrefva)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue?logo=semver&logoColor=white)](CHANGELOG.md)
+[![Verilog-A](https://img.shields.io/badge/HDL-Verilog--A-00599C)](#veriloga-macromodel-family)
 [![Simulators](https://img.shields.io/badge/simulators-Python%20%7C%20ngspice%20%7C%20Spectre-blueviolet)](#multi-engine-workflow)
-[![Benches](https://img.shields.io/badge/benches-7-orange)](#scripts-and-cli)
+[![Benches](https://img.shields.io/badge/benches-11-orange)](#scripts-and-cli)
 [![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)](#development)
 [![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-D7FF64?logo=ruff&logoColor=black)](#development)
 
-**Configurable behavioral macromodels for precision voltage references** (bandgap / series VREF) — with one shared equation set across Python, ngspice, and Cadence Spectre.
+**Configurable behavioral macromodels for commercial precision voltage references** (Series bandgap, Buried-Zener, Extended `TEMP`/`TRIM`/`NR`, and adjustable/fixed Shunt) — with **100% zero-replay** parity across Python, native ngspice, and Cadence Spectre Verilog-A.
 
-From a single parameter set you can run DC temperature drift (`temp_sweep`, up to 6th-order polynomial), `line_reg`, `load_reg`, `dropout`, `PSRR(f)` (biproper 1st–3rd-order roll-off up to `−60 dB/dec`), output noise (`white + 1/f` on a ground-referenced `n_noi` node), and enable `startup` transient benches; compare engines peer-to-peer; and ship a typed Python API, Verilog-A macromodel, and SPICE/Spectre workflows. Equations are documented in [docs/MODEL.md](docs/MODEL.md).
+From a single parameter set you can run **11 characterization benches** (`temp_sweep`, `line_reg`, `load_reg`, `dropout`, `psrr`, `noise`, `startup`, `zout`, `load_step`, `iq_shdn`, and `shunt_iv`), compare all three engines peer-to-peer, and calibrate directly against multi-vendor commercial datasheets. Equations are documented in [docs/MODEL.md](docs/MODEL.md).
 
 - **Repository:** [SJTU-YONGFU-RESEARCH-GRP/voltage-reference-model](https://github.com/SJTU-YONGFU-RESEARCH-GRP/voltage-reference-model)
 - **License:** CC BY 4.0 ([LICENSE](LICENSE))
-- **Changelog:** [CHANGELOG.md](CHANGELOG.md) (current: `v0.4.0`)
-- **Engines:** `python` (full macromodel), `ngspice` (behavioral SPICE), `spectre` (`veriloga/configurable_vref.va`)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md) (current: `v1.0.0`)
+- **Engines:** `python` (analytical/ODE), `ngspice` (native zero-replay SPICE), `spectre` (`veriloga/configurable_vref*.va`, zero-replay `psfascii`)
 
 ## Table of contents
 
@@ -89,15 +89,13 @@ python3 scripts/plot_overlay.py
 
 Open `outputs/REPORT.md` for the combined cross-engine report, or `outputs/COMPARE_REPORT.md` for the pass/fail metric comparison table.
 
-## Verilog-A macromodel (`configurable_vref.va`)
+## Verilog-A macromodel family
 
-[`veriloga/configurable_vref.va`](veriloga/configurable_vref.va) exposes ports `(vout, vdd, vss, en)`:
+Three backward-compatible Verilog-A modules share unified parameter naming and Spectre `VACOMP-1840` compliance:
 
-- **Temperature:** converts `$temperature` from Kelvin to Celsius (`($temperature - 273.15) - T0_C`).
-- **Load current:** senses `iload = -I(vout, vss)` directly on the output branch (correct source sign convention; avoids Spectre rigid-branch loop errors).
-- **Startup:** applies `1 - exp(-$abstime / TAU_START_S)` only during `analysis("tran")`, so DC/AC/noise analyses settle at steady state.
-- **AC-only PSRR cascade:** unconditional 1st-order biproper `laplace_nd` sections (`PSRR_ORDER = 1..3`) compliant with Spectre `VACOMP-1840`, subtracting `k_line` at DC to prevent double-counting with `v_line_dc`.
-- **Noise:** ground-referenced internal electrical node `n_noi` injects `white_noise + flicker_noise` as voltage noise directly in series with `V(vout, vss)`.
+- [`veriloga/configurable_vref.va`](veriloga/configurable_vref.va) `(vout, vdd, vss, en)`: 4-pin Series precision reference (`TC1`–`TC6`, `LINE_PSRR_SPLIT_HZ` decoupled DC/AC PSRR, `PSRR_ORDER=1..3`, asymmetric source/sink `LOAD_REG`, smooth `ISC_SRC`/`ISC_SINK`, $C^\infty$ smooth dropout, AC-only `Z_out(s)` with inductive zero, dynamic `EN/SHDN` RC state-machine, `IQ(Vdd,T)` + `IQ_SHDN_A`, thermal hysteresis & LTD, ground-referenced `n_noi` white+flicker+peaking+LP noise).
+- [`veriloga/configurable_vref_ext.va`](veriloga/configurable_vref_ext.va) `(vout, vdd, vss, en, trim, temp_out, nr)`: 7-pin commercial extension adding PTAT `TEMP` output, clamped `TRIM` input, and physical `NR` RC noise-reduction pin (`R_NR_OHM` + external `C_NR`).
+- [`veriloga/configurable_vref_shunt.va`](veriloga/configurable_vref_shunt.va) `(cathode, anode, ref)`: independent 3-pin adjustable (`TL431`/`TLV431`) and 2-pin fixed (`LM4040`) Shunt reference with $C^\infty$ cathode knee (`I_K_MIN_A`, `V_KNEE_V`, `I_OFF_A`), dynamic impedance `Z_KA(s)`, `ΔV_REF/ΔV_KA`, `I_REF_A`, `TC1`–`TC6`, and noise.
 
 ## Python API
 
@@ -132,7 +130,11 @@ noise_res = simulate_noise(cfg)
 | `scripts/run_psrr.py` | PSRR vs frequency |
 | `scripts/run_noise.py` | Spot and integrated output noise |
 | `scripts/run_startup.py` | Enable startup transient |
-| `scripts/run_all_simulations.sh` | Batch all benches across engines |
+| `scripts/run_zout.py` | Closed-loop AC output impedance `\|Z_out(f)\|` (w/ `C_LOAD`/`R_ESR`) |
+| `scripts/run_load_step.py` | Transient load-step response (w/ `C_LOAD`/`R_ESR`) |
+| `scripts/run_iq_shdn.py` | `IQ(T, Vdd)` and dynamic `EN/SHDN` turn-on/off transient |
+| `scripts/run_shunt_iv.py` | Shunt cathode I-V knee & dynamic impedance (`TL431`/`LM4040`) |
+| `scripts/run_all_simulations.sh` | Batch all 11 benches across all 3 zero-replay engines |
 | `scripts/write_engine_report.py` | Aggregate `REPORT.md` for an engine |
 | `scripts/compare_engines.py` | Cross-engine spread on `vref_metrics.json` |
 | `scripts/plot_overlay.py` | Generate 3-engine SVG overlays into `outputs/compare/` |
@@ -152,23 +154,36 @@ noise_res = simulate_noise(cfg)
 
 ## Simulation results
 
-Cross-engine snapshot from [`outputs/COMPARE_REPORT.md`](outputs/COMPARE_REPORT.md) (**7/7 PASS**, `Spread = 0` across all metrics):
+Cross-engine snapshot from [`outputs/COMPARE_REPORT.md`](outputs/COMPARE_REPORT.md) (**12/12 metrics PASS** across all **11 zero-replay benches**, `67/67` pytest):
 
 | Metric | Reference | python | ngspice | spectre | Spread | Pass |
 | --- | ---: | ---: | ---: | ---: | ---: | :---: |
 | `temp.vout_at_t0_v` | `1.02502` | `1.02502` | `1.02502` | `1.02502` | `0` | yes |
-| `line.line_reg_v_per_v` | `0.0001` | `0.0001` | `0.0001` | `0.0001` | `0` | yes |
+| `line.line_reg_v_per_v` | `0.0001` | `0.0001` | `0.0001` | `0.0001` | `6.17e-16` | yes |
 | `load.load_reg_v_per_a` | `0.5` | `0.5` | `0.5` | `0.5` | `0` | yes |
 | `psrr.psrr_dc_db` | `80.0004` | `80.0004` | `80.0004` | `80.0004` | `0` | yes |
-| `noise.flicker_corner_hz` | `100` | `100` | `100` | `100` | `0` | yes |
-| `startup.t_settle_s` | `0.000343172` | `0.000343172` | `0.000343172` | `0.000343172` | `0` | yes |
-| `dropout.dropout_v` | `0.9` | `0.9` | `0.9` | `0.9` | `0` | yes |
+| `noise.flicker_corner_hz` | `99.9981` | `99.9981` | `99.9981` | `99.9981` | `3.29e-5` | yes |
+| `startup.t_settle_s` | `0.00034317` | `0.00034317` | `0.000343169` | `0.00034317` | `5.81e-10` | yes |
+| `dropout.dropout_v` | `1.31517` | `1.31517` | `1.31517` | `1.31502` | `1.42e-4` | yes |
+| `zout.zout_dc_ohm` | `0.5` | `0.5` | `0.5` | `0.5` | `5.55e-17` | yes |
+| `load_step.undershoot_v` | `0.0025` | `0.0025` | `0.0025` | `0.0025` | `8.88e-16` | yes |
+| `iq_shdn.t_on_s` | `0.000115226` | `0.000115226` | `0.000115108` | `0.000115118` | `1.18e-7` | yes |
+| `shunt_iv.vka_at_10ma_v` | `2.49715` | `2.49715` | `2.49715` | `2.49715` | `1.50e-6` | yes |
+| `shunt_iv.z_ka_dc_ohm` | `0.218796` | `0.218796` | `0.218796` | `0.218799` | `3.06e-6` | yes |
 
-> **Hardware Calibration:** Calibrated against TI **REF5025** (`SBOS410O`, Rev O) in `datasheet-lab/calibrations/ref5025/` with **`≤ 0.000105%`** max Python ↔ Spectre Verilog-A parity across all 7 benches (`tempco`, `psrr` with `PSRR_ORDER=3`, `noise`, `startup`, `line_reg`, `load_reg`, `dropout`).
+### Commercial Silicon Calibration Matrix (`datasheet-lab`, `research-calibrate-model v0.15.0`)
+
+| Part | Vendor & Topology | Verilog-A Module | Spectre Parity Gates | Max Parity Error |
+| --- | --- | --- | :---: | ---: |
+| **REF5025** | TI Precision Series (`2.5 V`) | `configurable_vref.va` | **9/9 PASS** | `0.000045%` |
+| **ADR4525** | ADI Ultra-Low-Noise Series (`2.5 V`, asym load reg) | `configurable_vref.va` | **9/9 PASS** | `0.000045%` |
+| **REF7025** | TI Ultra-Low-Noise Series (`2.5 V`, EN/`IQ_SHDN`/`Z_out`) | `configurable_vref.va` | **11/11 PASS** | `0.000000%` |
+| **LT1021-5** | ADI Buried-Zener Series (`5.0 V`) | `configurable_vref.va` | **9/9 PASS** | `0.000045%` |
+| **TL431** | TI Adjustable Shunt (`2.495 V` / `5 V` divider) | `configurable_vref_shunt.va` | **7/7 PASS** | `0.000000%` |
 
 ## Simulation plots (`python` vs `ngspice` vs `spectre` overlay)
 
-Generated by `python3 scripts/plot_overlay.py` into `outputs/compare/`.
+Generated by `python3 scripts/plot_overlay.py` into `outputs/compare/` (11 overlays including `zout.svg`, `load_step.svg`, `iq_shdn.svg`, and `shunt_iv.svg`).
 
 #### Temperature Sweep (`Vout` vs Temperature)
 
