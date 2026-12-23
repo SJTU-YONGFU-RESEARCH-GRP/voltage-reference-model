@@ -1,6 +1,6 @@
 # Output Noise
 
-- **Generated:** 2026-06-07 09:36:26 UTC
+- **Generated:** 2026-12-23 17:11:21 UTC
 - **Engine:** Cadence Spectre
 
 ## Metrics
@@ -9,7 +9,7 @@
 | --- | --- |
 | `en_flicker_1hz_v_per_sqrt_hz` | 1e-07 |
 | `en_white_v_per_sqrt_hz` | 1e-08 |
-| `flicker_corner_hz` | 100 |
+| `flicker_corner_hz` | 99.9981 |
 | `integrated_noise_v` | 3.16253e-05 |
 | `source` | spectre |
 

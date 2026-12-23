@@ -7,6 +7,7 @@ import csv
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -16,13 +17,34 @@ STYLES = (("-", 3.6, 1.0), ("--", 2.8, 0.92), (":", 2.6, 0.95))
 ENGINES = ("python", "ngspice", "spectre")
 
 BENCHES = [
-    ("temp_sweep", "temp_sweep.csv", "Temperature (°C)", "Vout (V)", "VREF Temperature Sweep", "linear"),
+    (
+        "temp_sweep",
+        "temp_sweep.csv",
+        "Temperature (°C)",
+        "Vout (V)",
+        "VREF Temperature Sweep",
+        "linear",
+    ),
     ("line_reg", "line_reg.csv", "VDD (V)", "Vout (V)", "VREF Line Regulation", "linear"),
     ("load_reg", "load_reg.csv", "Iload (A)", "Vout (V)", "VREF Load Regulation", "linear"),
     ("dropout", "dropout_sweep.csv", "VDD (V)", "Vout (V)", "VREF Dropout Sweep", "linear"),
     ("psrr", "psrr.csv", "Frequency (Hz)", "PSRR (dB)", "VREF PSRR vs Frequency", "semilogx"),
-    ("noise_spectrum", "noise_spectrum.csv", "Frequency (Hz)", "Noise Density (V/√Hz)", "VREF Output Noise Spectrum", "loglog"),
-    ("startup", "startup_waveform.csv", "Time (s)", "Vout (V)", "VREF Enable Startup Transient", "linear"),
+    (
+        "noise_spectrum",
+        "noise_spectrum.csv",
+        "Frequency (Hz)",
+        "Noise Density (V/√Hz)",
+        "VREF Output Noise Spectrum",
+        "loglog",
+    ),
+    (
+        "startup",
+        "startup_waveform.csv",
+        "Time (s)",
+        "Vout (V)",
+        "VREF Enable Startup Transient",
+        "linear",
+    ),
 ]
 
 
@@ -73,7 +95,15 @@ def main() -> None:
                 ax.semilogx(x, y, linestyle=ls, linewidth=lw, color=color, alpha=alpha, label=eng)
             elif scale == "loglog":
                 mask = (x > 0) & (y > 0)
-                ax.loglog(x[mask], y[mask], linestyle=ls, linewidth=lw, color=color, alpha=alpha, label=eng)
+                ax.loglog(
+                    x[mask],
+                    y[mask],
+                    linestyle=ls,
+                    linewidth=lw,
+                    color=color,
+                    alpha=alpha,
+                    label=eng,
+                )
             else:
                 ax.plot(x, y, linestyle=ls, linewidth=lw, color=color, alpha=alpha, label=eng)
             plotted += 1

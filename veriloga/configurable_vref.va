@@ -5,9 +5,15 @@
 // Dropout: when Vdd < VDD_MIN_V, Vout = min(Vout_dc, Vdd - V_HEADROOM_V)
 // Startup: exponential approach with TAU_START_S (active only in tran)
 // PSRR AC feedthrough (strictly biproper cascade, zero DC double-counting):
-//   H_total(s) = k_line * ((1 + s/wz) / (1 + s/wp))^PSRR_ORDER  [if PSRR_ZERO_HZ > 0]
-//              = k_line / (1 + s/wp)                            [if PSRR_ZERO_HZ <= 0]
-//   H_ac(s)    = H_total(s) - k_line
+//   H_psrr(s)  = ((1 + s/wz) / (1 + s/wp))^PSRR_ORDER         [if PSRR_ZERO_HZ > 0]
+//              = 1 / (1 + s/wp)                               [if PSRR_ZERO_HZ <= 0]
+//   When LINE_PSRR_SPLIT_HZ <= 0:
+//     H_ac(s)  = k_psrr * (H_psrr(s) - 1)
+//   When LINE_PSRR_SPLIT_HZ > 0 (decoupled thermal-DC line reg & AC PSRR):
+//     H_ac(s)  = (k_dc - k_psrr) * (1 / (1 + s/w_split) - 1) + k_psrr * (H_psrr(s) - 1)
+// Output impedance AC shaping (zero DC double-counting):
+//   v_zout_ac  = laplace_nd(r_out_eff * iload, [0, -1/wp_load], [1, 1/wp_load])
+//   When R_OUT_OHM == LOAD_REG_V_PER_A, Z_out(s) = R_OUT_OHM / (1 + s/wp_load).
 // Noise: ground-referenced internal node n_noi injected as voltage noise.
 
 `include "constants.vams"
@@ -18,8 +24,8 @@
     LINE_REG_V_PER_V, LINE2_V_PER_V2, LINE3_V_PER_V3, LINE4_V_PER_V4,
     LINE5_V_PER_V5, LINE6_V_PER_V6, LOAD_REG_V_PER_A, LOAD2_V_PER_A2,
     LOAD3_V_PER_A3, LOAD4_V_PER_A4, LOAD5_V_PER_A5, LOAD6_V_PER_A6,
-    PSRR_DC_DB, LINE_POLE_HZ, PSRR_ZERO_HZ, PSRR_ORDER, IQ_A, IQ_TC_A_PER_C,
-    R_OUT_OHM, LOAD_POLE_HZ,
+    PSRR_DC_DB, LINE_POLE_HZ, PSRR_ZERO_HZ, PSRR_ORDER, LINE_PSRR_SPLIT_HZ,
+    IQ_A, IQ_TC_A_PER_C, R_OUT_OHM, LOAD_POLE_HZ,
     VDD_NOM_V, VDD_MIN_V, V_HEADROOM_V, TAU_START_S, V_INIT_V,
     EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF,
     EN_PEAK_GAIN, EN_PEAK_F0_HZ, EN_PEAK_Q, EN_LP_POLE_HZ, ENABLE_NOISE} *)
@@ -58,6 +64,7 @@ module configurable_vref(vout, vdd, vss, en);
     parameter real LINE_POLE_HZ = 100.0;
     parameter real PSRR_ZERO_HZ = 0.0;
     parameter integer PSRR_ORDER = 1;
+    parameter real LINE_PSRR_SPLIT_HZ = 0.0;
     parameter real IQ_A = 0.0;
     parameter real IQ_TC_A_PER_C = 0.0;
     parameter real R_OUT_OHM = 0.5;
@@ -114,7 +121,17 @@ module configurable_vref(vout, vdd, vss, en);
     real v_noi_lp;
     real ps_n1[0:1];
     real ps_d1[0:1];
-    real ps_n0[0:1];
+    real w_split;
+    real sp_n[0:1];
+    real sp_d[0:1];
+    real v_sp_lp;
+    real v_line_split_ac;
+    real r_out_eff;
+    real wp_load;
+    real zout_n[0:1];
+    real zout_d[0:1];
+    real v_zout_raw;
+    real v_zout_ac;
 
     analog begin
         v_nom_trim = V_NOM_V * (1.0 + OFFSET_FRAC);
@@ -197,6 +214,28 @@ module configurable_vref(vout, vdd, vss, en);
             v_line_ac = psrr_linear * (v_ps_s1 - delta_vdd);
         end
 
+        // Optional thermal-DC / AC PSRR decoupling split (unconditional laplace_nd)
+        w_split = 2.0 * `M_PI * max(LINE_PSRR_SPLIT_HZ, 1.0e-6);
+        sp_n[0] = w_split;
+        sp_n[1] = 0.0;
+        sp_d[0] = w_split;
+        sp_d[1] = 1.0;
+        v_sp_lp = laplace_nd(delta_vdd, sp_n, sp_d);
+        v_line_split_ac = (LINE_PSRR_SPLIT_HZ > 0.0)
+            ? ((LINE_REG_V_PER_V - psrr_linear) * (v_sp_lp - delta_vdd))
+            : 0.0;
+        v_line_ac = v_line_ac + v_line_split_ac;
+
+        // AC-only output impedance pole shaping (unconditional laplace_nd, zero DC double-counting)
+        r_out_eff = (R_OUT_OHM > 0.0) ? R_OUT_OHM : 0.0;
+        wp_load = 2.0 * `M_PI * max(LOAD_POLE_HZ, 1.0);
+        zout_n[0] = 0.0;
+        zout_n[1] = -1.0 / wp_load;
+        zout_d[0] = 1.0;
+        zout_d[1] = 1.0 / wp_load;
+        v_zout_raw = laplace_nd(r_out_eff * iload, zout_n, zout_d);
+        v_zout_ac = (R_OUT_OHM > 0.0 && LOAD_POLE_HZ > 0.0) ? v_zout_raw : 0.0;
+
         // Ground-referenced voltage noise node with optional 2nd-order resonance peaking
         if (ENABLE_NOISE > 0.5) begin
             V(n_noi, vss) <+ white_noise(EN_WHITE_V_PER_SQRT_HZ * EN_WHITE_V_PER_SQRT_HZ, "thermal")
@@ -234,6 +273,6 @@ module configurable_vref(vout, vdd, vss, en);
         iq_now = (V(en, vss) > 0.5) ? max(0.0, IQ_A + IQ_TC_A_PER_C * delta_t) : 0.0;
         I(vdd, vss) <+ iq_now;
 
-        V(vout, vss) <+ v_startup + v_line_ac + V(n_noi_lp, vss);
+        V(vout, vss) <+ v_startup + v_line_ac - v_zout_ac + V(n_noi_lp, vss);
     end
 endmodule

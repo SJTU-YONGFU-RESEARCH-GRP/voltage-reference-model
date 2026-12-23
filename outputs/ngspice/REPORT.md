@@ -1,7 +1,7 @@
 # voltage-reference-model — ngspice
 
 - **Engine:** `ngspice`
-- **Generated:** 2026-06-07 09:36:20 UTC
+- **Generated:** 2026-12-23 17:10:22 UTC
 - **Output directory:** `ngspice/`
 
 ## Bench reports
@@ -43,6 +43,10 @@
 ![Dropout voltage](dropout_sweep.svg)
 
 *Dropout voltage*
+
+## Cross-engine comparison
+
+Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../COMPARE_REPORT.md) (default **2%** relative tolerance vs Python).
 
 ## Combined metrics
 
@@ -87,7 +91,7 @@
 | --- | --- |
 | `en_flicker_1hz_v_per_sqrt_hz` | 1e-07 |
 | `en_white_v_per_sqrt_hz` | 1e-08 |
-| `flicker_corner_hz` | 100 |
+| `flicker_corner_hz` | 99.9981 |
 | `integrated_noise_v` | 3.16253e-05 |
 | `source` | ngspice |
 
@@ -97,14 +101,14 @@
 | --- | --- |
 | `overshoot_v` | 0 |
 | `source` | ngspice |
-| `t_settle_s` | 0.000343172 |
+| `t_settle_s` | 0.000343169 |
 | `vout_final_v` | 1.02498 |
 
 ### Dropout
 
 | Metric | Value |
 | --- | --- |
-| `dropout_v` | 0.9 |
+| `dropout_v` | 1.31517 |
 | `source` | ngspice |
 | `vdd_min_v` | 1.5 |
 

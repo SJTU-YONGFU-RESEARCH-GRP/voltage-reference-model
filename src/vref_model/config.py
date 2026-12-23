@@ -95,6 +95,10 @@ class VrefConfig:
             models realistic high-frequency PSRR roll-off (``-20*N`` dB/dec).
         psrr_order: Number of cascaded biproper PSRR zero/pole sections
             (``1``..``3``, default ``1``).
+        line_psrr_split_hz: Optional thermal-DC / AC PSRR decoupling corner (Hz).
+            When ``<= 0``, behavior matches v0.4.0. When ``> 0``, decouples DC
+            line regulation ``line_reg_v_per_v`` from AC PSRR ``psrr_linear``
+            via a 1st-order low-pass split at ``line_psrr_split_hz``.
         r_out_ohm: Small-signal output resistance (Ω).
         load_pole_hz: Output impedance pole (Hz).
         vdd_min_v: Minimum supply before dropout behavior.
@@ -125,6 +129,7 @@ class VrefConfig:
     line_pole_hz: float = 100.0
     psrr_zero_hz: float = 0.0
     psrr_order: int = 1
+    line_psrr_split_hz: float = 0.0
     iq_a: float = 0.0
     iq_tc_a_per_c: float = 0.0
     r_out_ohm: float = 0.5

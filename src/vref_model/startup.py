@@ -31,13 +31,49 @@ def _compute_settle_time(
     v_final: float,
     epsilon_frac: float,
 ) -> float:
-    """Return time when output enters ±epsilon band around final value."""
+    """Return linearly interpolated time when output enters ±epsilon band around final value."""
     band = max(abs(v_final) * epsilon_frac, 1.0e-9)
     error = np.abs(vout_v - v_final)
-    inside = np.where(error <= band)[0]
-    if len(inside) == 0:
+    outside = np.where(error > band)[0]
+    if len(outside) == 0:
+        return float(time_s[0])
+    last_out = int(outside[-1])
+    if last_out + 1 >= len(time_s):
         return float(time_s[-1])
-    return float(time_s[inside[0]])
+    e0 = float(error[last_out])
+    e1 = float(error[last_out + 1])
+    t0 = float(time_s[last_out])
+    t1 = float(time_s[last_out + 1])
+    if abs(e0 - e1) <= 1.0e-30:
+        return t1
+    frac = (e0 - band) / (e0 - e1)
+    return float(t0 + frac * (t1 - t0))
+
+
+def build_startup_result(
+    cfg: VrefConfig,
+    time_s: NDArray[np.float64],
+    vout_v: NDArray[np.float64],
+    *,
+    source: str = "python",
+) -> StartupResult:
+    """Build a :class:`StartupResult` from simulated ``(time_s, vout_v)`` arrays."""
+    t_arr = np.asarray(time_s, dtype=np.float64)
+    v_arr = np.asarray(vout_v, dtype=np.float64)
+    order = np.argsort(t_arr)
+    t_arr = t_arr[order]
+    v_arr = v_arr[order]
+    v_final = float(v_arr[-1])
+    overshoot = float(max(0.0, float(np.max(v_arr)) - v_final))
+    t_settle = _compute_settle_time(t_arr, v_arr, v_final, cfg.sweep.settle_epsilon_frac)
+    return StartupResult(
+        time_s=t_arr,
+        vout_v=v_arr,
+        vout_final_v=v_final,
+        t_settle_s=t_settle,
+        overshoot_v=overshoot,
+        source=source,
+    )
 
 
 def simulate_startup(cfg: VrefConfig) -> StartupResult:
@@ -49,17 +85,7 @@ def simulate_startup(cfg: VrefConfig) -> StartupResult:
         dtype=np.float64,
     )
     vout_v = simulate_vout_waveform(cfg, time_s, enabled=True, t_enable_s=0.0)
-    v_final = float(vout_v[-1])
-    overshoot = float(np.max(vout_v) - v_final)
-    t_settle = _compute_settle_time(time_s, vout_v, v_final, cfg.sweep.settle_epsilon_frac)
-    return StartupResult(
-        time_s=time_s,
-        vout_v=vout_v,
-        vout_final_v=v_final,
-        t_settle_s=t_settle,
-        overshoot_v=overshoot,
-        source="python",
-    )
+    return build_startup_result(cfg, time_s, vout_v, source="python")
 
 
 def plot_startup(result: StartupResult, path: Path) -> Path:

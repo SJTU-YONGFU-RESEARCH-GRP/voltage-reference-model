@@ -179,7 +179,9 @@ def write_output_root_report(output_root: Path, *, reference_engine: str = "pyth
     """Write ``outputs/REPORT.md`` indexing per-engine reports and key figures."""
     engines = ("python", "ngspice", "spectre")
     engine_reports = [
-        (engine, output_root / engine / "REPORT.md") for engine in engines if (output_root / engine).is_dir()
+        (engine, output_root / engine / "REPORT.md")
+        for engine in engines
+        if (output_root / engine).is_dir()
     ]
     compare_path = output_root / "COMPARE_REPORT.md"
 

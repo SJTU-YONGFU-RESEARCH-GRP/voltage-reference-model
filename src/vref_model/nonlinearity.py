@@ -95,7 +95,7 @@ def _poly_spice_terms(
     """Build ngspice polynomial terms for one independent variable."""
     sign = "-" if subtract else "+"
     terms = [
-        f"{sign} {prefix}*({x_expr})",
+        f"{sign} {prefix}1*({x_expr})",
         f"{sign} {prefix}2*({x_expr})*({x_expr})",
     ]
     if not poly:

@@ -24,20 +24,36 @@ class LoadRegResult(TypedDict):
     source: str
 
 
+def build_load_reg_result(
+    cfg: VrefConfig,
+    iload_a: NDArray[np.float64],
+    vout_v: NDArray[np.float64],
+    *,
+    source: str = "python",
+) -> LoadRegResult:
+    """Build a :class:`LoadRegResult` from simulated ``(iload_a, vout_v)`` arrays."""
+    iload = np.asarray(iload_a, dtype=np.float64)
+    vout = np.asarray(vout_v, dtype=np.float64)
+    order = np.argsort(iload)
+    iload = iload[order]
+    vout = vout[order]
+    di = float(iload[-1] - iload[0])
+    dv = float(vout[0] - vout[-1])
+    load_reg = float(dv / di) if abs(di) > 0.0 else cfg.load_reg_v_per_a
+    return LoadRegResult(
+        iload_a=iload,
+        vout_v=vout,
+        load_reg_v_per_a=load_reg,
+        r_out_ohm=cfg.effective_r_out_ohm(),
+        source=source,
+    )
+
+
 def simulate_load_reg(cfg: VrefConfig) -> LoadRegResult:
     """Sweep load current and report load regulation."""
     iload_a = np.linspace(0.0, cfg.sweep.i_load_max_a, cfg.sweep.i_load_points, dtype=np.float64)
     vout_v = np.array([dc_vout(cfg, iload_a=float(i)) for i in iload_a], dtype=np.float64)
-    di = iload_a[-1] - iload_a[0]
-    dv = vout_v[0] - vout_v[-1]
-    load_reg = float(dv / di) if abs(di) > 0.0 else cfg.load_reg_v_per_a
-    return LoadRegResult(
-        iload_a=iload_a,
-        vout_v=vout_v,
-        load_reg_v_per_a=load_reg,
-        r_out_ohm=cfg.effective_r_out_ohm(),
-        source="python",
-    )
+    return build_load_reg_result(cfg, iload_a, vout_v, source="python")
 
 
 def plot_load_reg(result: LoadRegResult, path: Path) -> Path:

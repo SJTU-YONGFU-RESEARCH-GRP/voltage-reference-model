@@ -29,6 +29,40 @@ class TempSweepResult(TypedDict):
     source: str
 
 
+def build_temp_sweep_result(
+    cfg: VrefConfig,
+    temp_c: NDArray[np.float64],
+    vout_v: NDArray[np.float64],
+    *,
+    source: str = "python",
+) -> TempSweepResult:
+    """Build a :class:`TempSweepResult` from simulated ``(temp_c, vout_v)`` arrays."""
+    t_arr = np.asarray(temp_c, dtype=np.float64)
+    v_arr = np.asarray(vout_v, dtype=np.float64)
+    order = np.argsort(t_arr)
+    t_arr = t_arr[order]
+    v_arr = v_arr[order]
+    vout_ideal = np.full_like(v_arr, cfg.v_nom_v)
+    fit_order = configured_temp_fit_order(cfg)
+    measured = fit_temp_polynomial(t_arr, v_arr, cfg.t0_c, max_order=fit_order)
+    tc1 = measured[0] if measured else 0.0
+    tc2 = measured[1] if len(measured) > 1 else 0.0
+    tc_poly = measured[2:] if len(measured) > 2 else ()
+    vout_t0 = float(np.interp(cfg.t0_c, t_arr, v_arr))
+    peak_error = float(np.max(np.abs(v_arr - vout_ideal)))
+    return TempSweepResult(
+        temp_c=t_arr,
+        vout_v=v_arr,
+        vout_ideal_v=vout_ideal,
+        vout_at_t0_v=vout_t0,
+        tc1_measured_v_per_c=tc1,
+        tc2_measured_v_per_c2=tc2,
+        tc_poly_measured_v=tc_poly,
+        peak_error_v=peak_error,
+        source=source,
+    )
+
+
 def simulate_temp_sweep(cfg: VrefConfig) -> TempSweepResult:
     """Simulate output voltage vs temperature at nominal supply and zero load."""
     temp_c = np.linspace(
@@ -41,32 +75,20 @@ def simulate_temp_sweep(cfg: VrefConfig) -> TempSweepResult:
         [dc_vout(cfg, temp_c=float(t)) for t in temp_c],
         dtype=np.float64,
     )
-    vout_ideal = np.full_like(vout_v, cfg.v_nom_v)
-    fit_order = configured_temp_fit_order(cfg)
-    measured = fit_temp_polynomial(temp_c, vout_v, cfg.t0_c, max_order=fit_order)
-    tc1 = measured[0] if measured else 0.0
-    tc2 = measured[1] if len(measured) > 1 else 0.0
-    tc_poly = measured[2:] if len(measured) > 2 else ()
-    vout_t0 = dc_vout(cfg, temp_c=cfg.t0_c)
-    peak_error = float(np.max(np.abs(vout_v - vout_ideal)))
-    return TempSweepResult(
-        temp_c=temp_c,
-        vout_v=vout_v,
-        vout_ideal_v=vout_ideal,
-        vout_at_t0_v=vout_t0,
-        tc1_measured_v_per_c=tc1,
-        tc2_measured_v_per_c2=tc2,
-        tc_poly_measured_v=tc_poly,
-        peak_error_v=peak_error,
-        source="python",
-    )
+    return build_temp_sweep_result(cfg, temp_c, vout_v, source="python")
 
 
 def plot_temp_sweep(result: TempSweepResult, path: Path) -> Path:
     """Plot Vout vs temperature and write SVG."""
     apply_rcparams()
     fig, ax = plt.subplots(figsize=FIGSIZE)
-    ax.plot(result["temp_c"], result["vout_v"], color=LINE_COLORS["primary"], lw=LINEWIDTH_MAIN, label="Vout")
+    ax.plot(
+        result["temp_c"],
+        result["vout_v"],
+        color=LINE_COLORS["primary"],
+        lw=LINEWIDTH_MAIN,
+        label="Vout",
+    )
     ax.plot(
         result["temp_c"],
         result["vout_ideal_v"],

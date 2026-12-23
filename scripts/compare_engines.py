@@ -30,7 +30,9 @@ def main() -> int:
         action="store_true",
         help="Exit with status 1 when comparison fails.",
     )
-    parser.add_argument("--rtol", type=float, default=0.02, help="Relative tolerance (default 2%%).")
+    parser.add_argument(
+        "--rtol", type=float, default=0.02, help="Relative tolerance (default 2%%)."
+    )
     args = parser.parse_args()
 
     result = compare_engine_metrics(args.output_root, rtol=args.rtol)

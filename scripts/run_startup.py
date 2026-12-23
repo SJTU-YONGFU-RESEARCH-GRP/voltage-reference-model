@@ -13,7 +13,13 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from vref_model.bench_runner import run_bench
-from vref_model.cli_helpers import add_noise_args, add_output_args, add_simulator_args, add_vref_args, build_vref_config
+from vref_model.cli_helpers import (
+    add_noise_args,
+    add_output_args,
+    add_simulator_args,
+    add_vref_args,
+    build_vref_config,
+)
 from vref_model.io import write_csv
 from vref_model.metrics import startup_metrics
 from vref_model.ngspice_engine import NgspiceNotFoundError, simulate_startup_ngspice

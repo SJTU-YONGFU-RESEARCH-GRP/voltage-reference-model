@@ -97,7 +97,13 @@ def compare_engine_metrics(
         row_passed = all(within_relative_tol(ref_val, v, rtol=rtol) for v in values.values())
         passed = passed and row_passed
         rows.append(
-            CompareRow(metric=key, reference=ref_val, values=values, spread=spread, passed=row_passed)
+            CompareRow(
+                metric=key,
+                reference=ref_val,
+                values=values,
+                spread=spread,
+                passed=row_passed,
+            )
         )
     return CompareResult(rows=rows, passed=passed, engines_compared=active)
 

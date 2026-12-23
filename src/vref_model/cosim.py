@@ -11,8 +11,8 @@ from typing import TypedDict
 import numpy as np
 from numpy.typing import NDArray
 
-from vref_model.config import RailMode, VrefConfig
-from vref_model.core import dc_vout, dual_rail_outputs
+from vref_model.config import VrefConfig
+from vref_model.core import dual_rail_outputs
 from vref_model.cosim_stimulus import export_pwl_vref
 from vref_model.io import package_root
 from vref_model.model import simulate_vout_waveform

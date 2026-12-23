@@ -74,20 +74,28 @@ def line_transfer(
 ) -> NDArray[np.complex128]:
     """Return supply-to-output small-signal transfer ``H_line(s)`` (V/V).
 
-    Uses ``line_reg_v_per_v`` scaled by a first-order pole at ``line_pole_hz``.
-    When ``psrr_dc_db`` is set, the DC gain is ``1/psrr_linear``; otherwise
-    ``line_reg_v_per_v`` is used directly.
+    When ``line_psrr_split_hz <= 0``, returns ``k_psrr * H_psrr(s)``.
+    When ``line_psrr_split_hz > 0``, decouples DC line regulation
+    ``k_dc = line_reg_v_per_v`` from AC PSRR ``k_psrr = 10^(-psrr_dc_db/20)``
+    via a 1st-order thermal-DC low-pass split:
+    ``(k_dc - k_psrr) / (1 + s/w_split) + k_psrr * H_psrr(s)``.
     """
     omega = 2.0 * np.pi * frequency_hz.astype(np.float64)
     wp = 2.0 * np.pi * max(cfg.line_pole_hz, 1.0e-30)
     s = 1j * omega
-    k_line = cfg.psrr_linear if cfg.psrr_dc_db > 0.0 else cfg.line_reg_v_per_v
+    k_psrr = cfg.psrr_linear if cfg.psrr_dc_db > 0.0 else cfg.line_reg_v_per_v
     if cfg.psrr_zero_hz > 0.0:
         wz = 2.0 * np.pi * cfg.psrr_zero_hz
         order = max(1, min(int(cfg.psrr_order), 3))
-        h = k_line * ((1.0 + s / wz) / (1.0 + s / wp)) ** order
+        h_psrr = ((1.0 + s / wz) / (1.0 + s / wp)) ** order
     else:
-        h = k_line / (1.0 + s / wp)
+        h_psrr = 1.0 / (1.0 + s / wp)
+    if cfg.line_psrr_split_hz > 0.0:
+        w_split = 2.0 * np.pi * cfg.line_psrr_split_hz
+        k_dc = cfg.line_reg_v_per_v
+        h = (k_dc - k_psrr) / (1.0 + s / w_split) + k_psrr * h_psrr
+    else:
+        h = k_psrr * h_psrr
     return h.astype(np.complex128)
 
 

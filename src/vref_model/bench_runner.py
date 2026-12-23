@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from vref_model.cli_helpers import resolve_engine_label
 from vref_model.config import VrefConfig
-from vref_model.io import write_csv
 from vref_model.ngspice_engine import NgspiceNotFoundError
 from vref_model.report import METRICS_JSON_NAME, write_bench_report, write_metrics_json
 from vref_model.spectre_engine import SpectreNotFoundError

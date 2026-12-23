@@ -1,13 +1,13 @@
 # Dropout Voltage
 
-- **Generated:** 2026-06-07 09:36:19 UTC
+- **Generated:** 2026-12-23 17:10:20 UTC
 - **Engine:** ngspice
 
 ## Metrics
 
 | Key | Value |
 | --- | --- |
-| `dropout_v` | 0.9 |
+| `dropout_v` | 1.31517 |
 | `source` | ngspice |
 | `vdd_min_v` | 1.5 |
 

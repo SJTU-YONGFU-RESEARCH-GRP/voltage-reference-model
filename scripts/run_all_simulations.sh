@@ -50,7 +50,7 @@ if [[ -f "${ROOT_DIR}/.venv/bin/activate" ]]; then
     source "${ROOT_DIR}/.venv/bin/activate"
 fi
 
-PYTHON="${ROOT_DIR}/.venv/bin/python"
+PYTHON="${PYTHON:-${ROOT_DIR}/.venv/bin/python}"
 if [[ ! -x "${PYTHON}" ]]; then
     PYTHON="python3"
 fi
@@ -91,6 +91,6 @@ for engine in python ngspice spectre; do
 done
 
 echo "=== Engine comparison ==="
-"${PYTHON}" scripts/compare_engines.py --output-root "${OUTPUT_ROOT}" || true
+"${PYTHON}" scripts/compare_engines.py --output-root "${OUTPUT_ROOT}" --check-parity
 
 echo "Done. See ${OUTPUT_ROOT}/REPORT.md and ${OUTPUT_ROOT}/COMPARE_REPORT.md"

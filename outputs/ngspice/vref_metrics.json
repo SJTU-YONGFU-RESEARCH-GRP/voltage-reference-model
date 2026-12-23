@@ -1,13 +1,13 @@
 {
   "temp": {
     "vout_at_t0_v": 1.025024,
-    "tc1_measured_v_per_c": 1.0239999999999531e-05,
+    "tc1_measured_v_per_c": 1.0240000000008816e-05,
     "tc2_measured_v_per_c2": 0.0,
-    "peak_error_v": 0.0020479999999998277,
+    "peak_error_v": 0.0020480000000000498,
     "source": "ngspice"
   },
   "line": {
-    "line_reg_v_per_v": 0.00010000000000040838,
+    "line_reg_v_per_v": 9.999999999979165e-05,
     "vout_at_vdd_nom_v": 1.025024,
     "source": "ngspice"
   },
@@ -18,25 +18,25 @@
   },
   "psrr": {
     "psrr_dc_db": 80.00043427276863,
-    "psrr_1khz_db": 100.04321373782643,
+    "psrr_1khz_db": 100.04321373783253,
     "line_pole_hz": 100.0,
     "source": "ngspice"
   },
   "noise": {
-    "en_white_v_per_sqrt_hz": 1e-08,
-    "en_flicker_1hz_v_per_sqrt_hz": 1.0000000000000001e-07,
-    "flicker_corner_hz": 100.0,
-    "integrated_noise_v": 3.1625345990391546e-05,
+    "en_white_v_per_sqrt_hz": 1.000004826157e-08,
+    "en_flicker_1hz_v_per_sqrt_hz": 9.999999499995943e-08,
+    "flicker_corner_hz": 99.99814154027409,
+    "integrated_noise_v": 3.1625340493817436e-05,
     "source": "ngspice"
   },
   "startup": {
-    "t_settle_s": 0.0003431715857928965,
+    "t_settle_s": 0.00034316938279729825,
     "overshoot_v": 0.0,
-    "vout_final_v": 1.024977463982395,
+    "vout_final_v": 1.024977464952,
     "source": "ngspice"
   },
   "dropout": {
-    "dropout_v": 0.9,
+    "dropout_v": 1.3151662890672862,
     "vdd_min_v": 1.5,
     "source": "ngspice"
   }

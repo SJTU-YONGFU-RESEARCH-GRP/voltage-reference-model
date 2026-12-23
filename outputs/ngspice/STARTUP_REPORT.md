@@ -1,6 +1,6 @@
 # Startup Transient
 
-- **Generated:** 2026-06-07 09:36:18 UTC
+- **Generated:** 2026-12-23 17:10:19 UTC
 - **Engine:** ngspice
 
 ## Metrics
@@ -9,7 +9,7 @@
 | --- | --- |
 | `overshoot_v` | 0 |
 | `source` | ngspice |
-| `t_settle_s` | 0.000343172 |
+| `t_settle_s` | 0.000343169 |
 | `vout_final_v` | 1.02498 |
 
 ## Figures

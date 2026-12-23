@@ -67,20 +67,73 @@ def integrate_noise_rms(
     return float(np.sqrt(max(power, 0.0)))
 
 
+def _estimate_flicker_corner_from_curve(
+    frequency_hz: NDArray[np.float64],
+    en_v_per_sqrt_hz: NDArray[np.float64],
+    en_white: float,
+) -> float:
+    """Extract flicker corner where ``en(f) = sqrt(2) * en_white`` in log-log space."""
+    if en_white <= 0.0 or len(frequency_hz) < 2:
+        return 0.0
+    target = np.sqrt(2.0) * en_white
+    if en_v_per_sqrt_hz[0] <= target:
+        return 0.0
+    for idx in range(len(frequency_hz) - 1):
+        y0 = float(en_v_per_sqrt_hz[idx])
+        y1 = float(en_v_per_sqrt_hz[idx + 1])
+        if y0 >= target >= y1 and y0 > y1 > 0.0:
+            lf0 = np.log10(max(float(frequency_hz[idx]), 1.0e-30))
+            lf1 = np.log10(max(float(frequency_hz[idx + 1]), 1.0e-30))
+            ly0, ly1, lyt = np.log10(y0), np.log10(y1), np.log10(target)
+            frac = (lyt - ly0) / (ly1 - ly0)
+            return float(10.0 ** (lf0 + frac * (lf1 - lf0)))
+    return 0.0
+
+
+def build_noise_result(
+    cfg: VrefConfig,
+    frequency_hz: NDArray[np.float64],
+    en_v_per_sqrt_hz: NDArray[np.float64],
+    *,
+    source: str = "python",
+) -> NoiseSimulationResult:
+    """Build a :class:`NoiseSimulationResult` from simulated ``(frequency_hz, en)`` arrays."""
+    f = np.asarray(frequency_hz, dtype=np.float64)
+    en = np.asarray(en_v_per_sqrt_hz, dtype=np.float64)
+    order = np.argsort(f)
+    f = f[order]
+    en = en[order]
+    noise = cfg.noise
+    if noise.enabled and np.any(en > 0.0):
+        if noise.en_lp_pole_hz <= 0.0 and noise.en_peak_gain <= 0.0:
+            en_white = float(en[-1])
+        else:
+            en_white = float(noise.en_white_v_per_sqrt_hz)
+        log_f = np.log10(np.maximum(f, 1.0e-30))
+        en_1hz_tot = float(np.interp(0.0, log_f, en))
+        en_flicker_1hz = float(np.sqrt(max(en_1hz_tot**2 - en_white**2, 0.0)))
+        fc = _estimate_flicker_corner_from_curve(f, en, en_white)
+    else:
+        en_white = 0.0
+        en_flicker_1hz = 0.0
+        fc = 0.0
+    return NoiseSimulationResult(
+        frequency_hz=f,
+        en_v_per_sqrt_hz=en,
+        en_white_v_per_sqrt_hz=en_white,
+        en_flicker_1hz_v_per_sqrt_hz=en_flicker_1hz,
+        flicker_corner_hz=fc,
+        integrated_noise_v=integrate_noise_rms(f, en),
+        source=source,
+    )
+
+
 def simulate_noise(cfg: VrefConfig) -> NoiseSimulationResult:
     """Simulate output noise spectrum from configuration."""
     noise = cfg.noise
     f = log_frequency_sweep(cfg.sweep.f_start_hz, cfg.sweep.f_stop_hz, cfg.sweep.points_per_decade)
     en = output_noise_density(f, noise) if noise.enabled else np.zeros_like(f)
-    return NoiseSimulationResult(
-        frequency_hz=f,
-        en_v_per_sqrt_hz=en,
-        en_white_v_per_sqrt_hz=noise.en_white_v_per_sqrt_hz,
-        en_flicker_1hz_v_per_sqrt_hz=noise.en_flicker_1hz_v_per_sqrt_hz,
-        flicker_corner_hz=flicker_corner_hz(noise),
-        integrated_noise_v=integrate_noise_rms(f, en),
-        source="python",
-    )
+    return build_noise_result(cfg, f, en, source="python")
 
 
 def plot_noise_spectrum(result: NoiseSimulationResult, path: Path) -> Path:

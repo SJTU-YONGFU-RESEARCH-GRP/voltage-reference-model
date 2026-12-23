@@ -24,21 +24,62 @@ class DropoutResult(TypedDict):
     source: str
 
 
+def _interpolated_dropout_vdd(
+    vdd: NDArray[np.float64],
+    vout: NDArray[np.float64],
+    target_v: float,
+) -> float:
+    """Return linearly interpolated VDD where ``vout`` rises across ``target_v``."""
+    for idx in range(len(vdd) - 1, 0, -1):
+        if vout[idx] >= target_v and vout[idx - 1] < target_v:
+            dv = float(vout[idx] - vout[idx - 1])
+            if abs(dv) <= 1.0e-30:
+                return float(vdd[idx])
+            frac = (target_v - float(vout[idx - 1])) / dv
+            return float(vdd[idx - 1] + frac * (vdd[idx] - vdd[idx - 1]))
+    below = np.where(vout < target_v)[0]
+    if len(below) > 0:
+        return float(vdd[int(below[-1])])
+    return float(vdd[0])
+
+
+def build_dropout_result(
+    cfg: VrefConfig,
+    vdd_v: NDArray[np.float64],
+    vout_v: NDArray[np.float64],
+    *,
+    dropout_threshold_v: float = 0.01,
+    source: str = "python",
+) -> DropoutResult:
+    """Build a :class:`DropoutResult` from simulated ``(vdd_v, vout_v)`` arrays."""
+    vdd = np.asarray(vdd_v, dtype=np.float64)
+    vout = np.asarray(vout_v, dtype=np.float64)
+    order = np.argsort(vdd)
+    vdd = vdd[order]
+    vout = vout[order]
+    vout_high = float(np.interp(cfg.vdd_nom_v, vdd, vout))
+    target = vout_high - dropout_threshold_v
+    dropout_v = _interpolated_dropout_vdd(vdd, vout, target)
+    return DropoutResult(
+        vdd_v=vdd,
+        vout_v=vout,
+        dropout_v=dropout_v,
+        vdd_min_v=cfg.vdd_min_v,
+        source=source,
+    )
+
+
 def simulate_dropout(cfg: VrefConfig, *, dropout_threshold_v: float = 0.01) -> DropoutResult:
     """Sweep Vdd into dropout and find supply where Vout sags by threshold."""
     vdd_start = cfg.vdd_nom_v * cfg.sweep.vdd_dropout_start_scale
     vdd_stop = cfg.vdd_nom_v * cfg.sweep.vdd_dropout_stop_scale
     vdd_v = np.linspace(vdd_start, vdd_stop, cfg.sweep.vdd_dropout_points, dtype=np.float64)
     vout_v = np.array([dc_vout(cfg, vdd_v=float(v)) for v in vdd_v], dtype=np.float64)
-    vout_high = dc_vout(cfg, vdd_v=cfg.vdd_nom_v)
-    target = vout_high - dropout_threshold_v
-    below = np.where(vout_v < target)[0]
-    dropout_v = float(vdd_v[below[0]]) if len(below) > 0 else float(vdd_v[0])
-    return DropoutResult(
-        vdd_v=vdd_v,
-        vout_v=vout_v,
-        dropout_v=dropout_v,
-        vdd_min_v=cfg.vdd_min_v,
+    return build_dropout_result(
+        cfg,
+        vdd_v,
+        vout_v,
+        dropout_threshold_v=dropout_threshold_v,
         source="python",
     )
 

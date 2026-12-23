@@ -1,6 +1,6 @@
 # Startup Transient
 
-- **Generated:** 2026-06-07 09:36:10 UTC
+- **Generated:** 2026-12-23 17:10:09 UTC
 - **Engine:** Python macromodel
 
 ## Metrics
@@ -9,7 +9,7 @@
 | --- | --- |
 | `overshoot_v` | 0 |
 | `source` | python |
-| `t_settle_s` | 0.000343172 |
+| `t_settle_s` | 0.00034317 |
 | `vout_final_v` | 1.02498 |
 
 ## Figures

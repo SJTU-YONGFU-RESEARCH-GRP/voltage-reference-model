@@ -24,23 +24,39 @@ class LineRegResult(TypedDict):
     source: str
 
 
+def build_line_reg_result(
+    cfg: VrefConfig,
+    vdd_v: NDArray[np.float64],
+    vout_v: NDArray[np.float64],
+    *,
+    source: str = "python",
+) -> LineRegResult:
+    """Build a :class:`LineRegResult` from simulated ``(vdd_v, vout_v)`` arrays."""
+    vdd = np.asarray(vdd_v, dtype=np.float64)
+    vout = np.asarray(vout_v, dtype=np.float64)
+    order = np.argsort(vdd)
+    vdd = vdd[order]
+    vout = vout[order]
+    v_nom = float(np.interp(cfg.vdd_nom_v, vdd, vout))
+    dvdd = float(vdd[-1] - vdd[0])
+    dvout = float(vout[-1] - vout[0])
+    line_reg = float(dvout / dvdd) if abs(dvdd) > 0.0 else cfg.line_reg_v_per_v
+    return LineRegResult(
+        vdd_v=vdd,
+        vout_v=vout,
+        line_reg_v_per_v=line_reg,
+        vout_at_vdd_nom_v=v_nom,
+        source=source,
+    )
+
+
 def simulate_line_reg(cfg: VrefConfig) -> LineRegResult:
     """Sweep supply voltage and report line regulation."""
     vdd_start = cfg.vdd_nom_v * cfg.sweep.vdd_scale_start
     vdd_stop = cfg.vdd_nom_v * cfg.sweep.vdd_scale_stop
     vdd_v = np.linspace(vdd_start, vdd_stop, cfg.sweep.vdd_points, dtype=np.float64)
     vout_v = np.array([dc_vout(cfg, vdd_v=float(v)) for v in vdd_v], dtype=np.float64)
-    v_nom = dc_vout(cfg, vdd_v=cfg.vdd_nom_v)
-    dvdd = vdd_v[-1] - vdd_v[0]
-    dvout = vout_v[-1] - vout_v[0]
-    line_reg = float(dvout / dvdd) if abs(dvdd) > 0.0 else cfg.line_reg_v_per_v
-    return LineRegResult(
-        vdd_v=vdd_v,
-        vout_v=vout_v,
-        line_reg_v_per_v=line_reg,
-        vout_at_vdd_nom_v=v_nom,
-        source="python",
-    )
+    return build_line_reg_result(cfg, vdd_v, vout_v, source="python")
 
 
 def plot_line_reg(result: LineRegResult, path: Path) -> Path:

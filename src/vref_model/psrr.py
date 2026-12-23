@@ -39,19 +39,35 @@ def interpolate_at_frequency(
     return float(np.interp(target_hz, frequency_hz, values))
 
 
+def build_psrr_result(
+    cfg: VrefConfig,
+    frequency_hz: NDArray[np.float64],
+    psrr_db: NDArray[np.float64],
+    *,
+    source: str = "python",
+) -> PsrrSimulationResult:
+    """Build a :class:`PsrrSimulationResult` from simulated ``(frequency_hz, psrr_db)``."""
+    f = np.asarray(frequency_hz, dtype=np.float64)
+    p = np.asarray(psrr_db, dtype=np.float64)
+    order = np.argsort(f)
+    f = f[order]
+    p = p[order]
+    return PsrrSimulationResult(
+        frequency_hz=f,
+        psrr_db=p,
+        psrr_dc_db=float(p[0]),
+        psrr_1khz_db=interpolate_at_frequency(f, p, 1.0e3),
+        line_pole_hz=cfg.line_pole_hz,
+        source=source,
+    )
+
+
 def simulate_psrr(cfg: VrefConfig) -> PsrrSimulationResult:
     """Simulate PSRR vs frequency from the line-regulation transfer."""
     f = log_frequency_sweep(cfg.sweep.f_start_hz, cfg.sweep.f_stop_hz, cfg.sweep.points_per_decade)
     h = line_transfer(cfg, f)
     psrr_db = psrr_db_from_transfer(h)
-    return PsrrSimulationResult(
-        frequency_hz=f,
-        psrr_db=psrr_db,
-        psrr_dc_db=float(psrr_db[0]),
-        psrr_1khz_db=interpolate_at_frequency(f, psrr_db, 1.0e3),
-        line_pole_hz=cfg.line_pole_hz,
-        source="python",
-    )
+    return build_psrr_result(cfg, f, psrr_db, source="python")
 
 
 def plot_psrr(result: PsrrSimulationResult, path: Path) -> Path:

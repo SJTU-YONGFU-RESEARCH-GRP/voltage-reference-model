@@ -1,13 +1,13 @@
 # Dropout Voltage
 
-- **Generated:** 2026-06-07 09:36:28 UTC
+- **Generated:** 2026-12-23 17:11:50 UTC
 - **Engine:** Cadence Spectre
 
 ## Metrics
 
 | Key | Value |
 | --- | --- |
-| `dropout_v` | 0.9 |
+| `dropout_v` | 1.31502 |
 | `source` | spectre |
 | `vdd_min_v` | 1.5 |
 
