@@ -1,4 +1,4 @@
-"""True zero-replay ngspice simulation engine for all 7 voltage reference benches."""
+"""True zero-replay ngspice simulation engine for all 10 voltage reference benches."""
 
 from __future__ import annotations
 
@@ -10,10 +10,17 @@ from pathlib import Path
 import numpy as np
 
 from vref_model.config import VrefConfig
+from vref_model.core import drift_delta_v
 from vref_model.dropout import DropoutResult, build_dropout_result
-from vref_model.io import read_ngspice_wrdata_complex, read_ngspice_wrdata_real
+from vref_model.io import (
+    read_ngspice_wrdata_complex,
+    read_ngspice_wrdata_multi,
+    read_ngspice_wrdata_real,
+)
+from vref_model.iq_shdn import IqShdnResult, build_iq_shdn_result, iq_shdn_timing
 from vref_model.line_reg import LineRegResult, build_line_reg_result
 from vref_model.load_reg import LoadRegResult, build_load_reg_result
+from vref_model.load_step import LoadStepResult, build_load_step_result
 from vref_model.noise import NoiseSimulationResult, build_noise_result
 from vref_model.nonlinearity import (
     line_poly_spice_params,
@@ -26,6 +33,7 @@ from vref_model.nonlinearity import (
 from vref_model.psrr import PsrrSimulationResult, build_psrr_result, psrr_db_from_transfer
 from vref_model.startup import StartupResult, build_startup_result
 from vref_model.temp import TempSweepResult, build_temp_sweep_result
+from vref_model.zout import ZoutResult, build_zout_result
 
 _BOLTZMANN_K = 1.380649e-23
 DEFAULT_NGSPICE_TIMEOUT_S = 60.0
@@ -51,20 +59,33 @@ def _fmt(value: float) -> str:
 
 def _dc_param_block(cfg: VrefConfig) -> str:
     """Emit shared DC/polynomial SPICE parameters (TC1..TC6, LINE1..LINE6, LOAD1..LOAD6)."""
+    tau_on = max(cfg.tau_start_s, 1.0e-30)
+    tau_off = cfg.tau_shdn_s if cfg.tau_shdn_s > 0.0 else tau_on
     lines = [
         f".param V_NOM={_fmt(cfg.v_nom_trimmed_v)}",
+        f".param V_DRIFT={_fmt(drift_delta_v(cfg))}",
         f".param T0={_fmt(cfg.t0_c)}",
         f".param TC1={_fmt(cfg.tc1_v_per_c)}",
         f".param TC2={_fmt(cfg.tc2_v_per_c2)}",
         f".param LINE1={_fmt(cfg.line_reg_v_per_v)}",
         f".param LINE2={_fmt(cfg.line_reg2_v_per_v2)}",
         f".param LOAD1={_fmt(cfg.load_reg_v_per_a)}",
+        f".param LOAD_SINK={_fmt(cfg.load_reg_sink_v_per_a)}",
         f".param LOAD2={_fmt(cfg.load_reg2_v_per_a2)}",
+        f".param ISC_SRC={_fmt(cfg.isc_src_a)}",
+        f".param ISC_SINK={_fmt(cfg.isc_sink_a)}",
         f".param VDD_NOM={_fmt(cfg.vdd_nom_v)}",
         f".param VDD_MIN={_fmt(cfg.vdd_min_v)}",
         f".param VHEAD={_fmt(cfg.v_headroom_v)}",
-        f".param TAU_START={_fmt(max(cfg.tau_start_s, 1.0e-30))}",
+        f".param V_DO_SMOOTH={_fmt(cfg.v_dropout_smooth_v)}",
+        f".param TAU_START={_fmt(tau_on)}",
+        f".param TAU_SHDN={_fmt(tau_off)}",
+        f".param V_EN_TH={_fmt(cfg.v_en_th_v)}",
         f".param V_INIT={_fmt(cfg.v_init_v)}",
+        f".param IQ_A={_fmt(cfg.iq_a)}",
+        f".param IQ_TC={_fmt(cfg.iq_tc_a_per_c)}",
+        f".param IQ_VDD={_fmt(cfg.iq_vdd_a_per_v)}",
+        f".param IQ_SHDN={_fmt(max(0.0, cfg.iq_shdn_a))}",
     ]
     extra_params = {
         **temp_poly_spice_params(cfg),
@@ -74,6 +95,86 @@ def _dc_param_block(cfg: VrefConfig) -> str:
     for name, value in extra_params.items():
         lines.append(f".param {name}={_fmt(value)}")
     return "\n".join(lines)
+
+
+def _clamp_expr_block(cfg: VrefConfig, iload_expr: str) -> tuple[str, str]:
+    """Return optional SPICE softplus short-circuit clamp expressions ``(src_sub, sink_add)``."""
+    src_sub = ""
+    if cfg.isc_src_a > 0.0:
+        sig = max(0.02 * cfg.isc_src_a, 1.0e-6)
+        x = f"(({iload_expr} - ISC_SRC)/{_fmt(sig)})"
+        src_sub = f" - {_fmt(500.0 * sig)}*(max({x}, 0.0) + ln(1.0 + exp(-abs({x}))))"
+
+    sink_add = ""
+    if cfg.isc_sink_a > 0.0:
+        sig = max(0.02 * cfg.isc_sink_a, 1.0e-6)
+        x = f"((-({iload_expr}) - ISC_SINK)/{_fmt(sig)})"
+        sink_add = f" + {_fmt(500.0 * sig)}*(max({x}, 0.0) + ln(1.0 + exp(-abs({x}))))"
+
+    return src_sub, sink_add
+
+
+def _vlim_expr(cfg: VrefConfig, vdc_node: str = "V(n_vdc)") -> str:
+    """Return dropout limiting behavioral expression matching ``core.dc_vout``."""
+    if cfg.v_dropout_smooth_v > 0.0:
+        v_ceil = "(V(vdd) - VHEAD)"
+        diff = f"abs({vdc_node} - {v_ceil})"
+        return (
+            f"0.5*({vdc_node} + {v_ceil} - {diff}) "
+            f"- V_DO_SMOOTH*ln(1.0 + exp(-{diff}/V_DO_SMOOTH))"
+        )
+    return f"(V(vdd) < VDD_MIN) ? min({vdc_node}, V(vdd) - VHEAD) : {vdc_node}"
+
+
+def _zout_rlc_netlist(
+    cfg: VrefConfig,
+    node_a: str,
+    node_b: str,
+    *,
+    zero_bias: bool = True,
+) -> str:
+    """Emit exact passive RLC equivalent of internal ``Z_out(s)`` between two nodes."""
+    if zero_bias and cfg.load_reg_sink_v_per_a >= 0.0:
+        r_out = 0.5 * (cfg.load_reg_v_per_a + cfg.load_reg_sink_v_per_a)
+    else:
+        r_out = cfg.effective_r_out_ohm()
+    wp = 2.0 * math.pi * max(cfg.load_pole_hz, 1.0)
+    if cfg.z_out_zero_hz <= 0.0:
+        c_p = 1.0 / (wp * max(r_out, 1.0e-12))
+        return "\n".join(
+            [
+                f"Rz_p {node_a} {node_b} {_fmt(r_out)} noisy=0",
+                f"Cz_p {node_a} {node_b} {_fmt(c_p)}",
+            ]
+        )
+
+    wz = 2.0 * math.pi * cfg.z_out_zero_hz
+    if abs(wz - wp) <= 1.0e-9 * wp:
+        return f"Rz_eq {node_a} {node_b} {_fmt(r_out)} noisy=0"
+
+    if wz < wp:
+        ratio = wz / wp
+        r0 = r_out / (1.0 - ratio)
+        rp = r_out / ratio
+        l_ser = r0 / wz
+        return "\n".join(
+            [
+                f"Rz_s {node_a} n_zrl {_fmt(r0)} noisy=0",
+                f"Lz_s n_zrl {node_b} {_fmt(l_ser)}",
+                f"Rz_p {node_a} {node_b} {_fmt(rp)} noisy=0",
+            ]
+        )
+
+    r_inf = r_out * (wp / wz)
+    r1 = r_out - r_inf
+    c1 = 1.0 / (wp * r1)
+    return "\n".join(
+        [
+            f"Rz_inf {node_a} n_zrc {_fmt(r_inf)} noisy=0",
+            f"Rz_1 n_zrc {node_b} {_fmt(r1)} noisy=0",
+            f"Cz_1 n_zrc {node_b} {_fmt(c1)}",
+        ]
+    )
 
 
 def render_vref_dc_netlist(
@@ -109,13 +210,19 @@ def render_vref_dc_netlist(
     temp_terms = temp_spice_expression("temper-T0", cfg)
     line_terms = line_spice_expression("V(vdd)-VDD_NOM", cfg)
     load_terms = load_spice_expression("I(Vsense)", cfg)
-    vout_core = f"V_NOM + {temp_terms} {line_terms} {load_terms}"
+    src_sub, sink_add = _clamp_expr_block(cfg, "I(Vsense)")
+    vout_raw = f"V_NOM + V_DRIFT + {temp_terms} {line_terms} {load_terms}{src_sub}{sink_add}"
+    vout_core = vout_raw
+    if cfg.isc_src_a > 0.0:
+        vout_core = f"max(0.0, {vout_core})"
+    if cfg.isc_sink_a > 0.0:
+        vout_core = f"min(V(vdd), {vout_core})"
 
     return f"""* configurable_vref ngspice native DC sweep ({sweep_kind})
 {_dc_param_block(cfg)}
 Vdd vdd 0 dc {_fmt(cfg.vdd_nom_v)}
 Bvdc n_vdc 0 V={{ {vout_core} }}
-Bvint n_int 0 V={{ (V(vdd) < VDD_MIN) ? min(V(n_vdc), V(vdd) - VHEAD) : V(n_vdc) }}
+Bvint n_int 0 V={{ {_vlim_expr(cfg, "V(n_vdc)")} }}
 Vsense n_int vout dc 0
 Iload vout 0 dc 0
 .options reltol=1e-7 abstol=1e-12 vntol=1e-9
@@ -303,14 +410,14 @@ def render_startup_netlist(
     t_step = t_stop / max(cfg.sweep.startup_points - 1, 1)
     temp_terms = temp_spice_expression("temper-T0", cfg)
     line_terms = line_spice_expression("V(vdd)-VDD_NOM", cfg)
-    vout_core = f"V_NOM + {temp_terms} {line_terms}"
+    vout_core = f"V_NOM + V_DRIFT + {temp_terms} {line_terms}"
     alpha_expr = "min(1.0, max(0.0, V(n_start)))"
     return f"""* configurable_vref ngspice native enable-step startup transient
 {_dc_param_block(cfg)}
 Vdd vdd 0 dc {_fmt(cfg.vdd_nom_v)}
 Ven en 0 dc {_fmt(cfg.vdd_nom_v)}
 Bvdc n_vdc 0 V={{ {vout_core} }}
-Bvlim n_vlim 0 V={{ (V(vdd) < VDD_MIN) ? min(V(n_vdc), V(vdd) - VHEAD) : V(n_vdc) }}
+Bvlim n_vlim 0 V={{ {_vlim_expr(cfg, "V(n_vdc)")} }}
 Ben n_en 0 V={{ (V(en) > 0.5) ? 1.0 : 0.0 }}
 Rstart n_en n_start 1.0 noisy=0
 Cstart n_start 0 {{TAU_START}} ic=0
@@ -323,6 +430,205 @@ Rload vout 0 1e12 noisy=0
   set numdgt=12
   set wr_singlescale
   wrdata {wrdata_name} v(vout)
+  quit
+.endc
+.end
+"""
+
+
+def render_zout_netlist(
+    cfg: VrefConfig,
+    *,
+    c_load_f: float | None = None,
+    r_esr_ohm: float | None = None,
+    wrdata_name: str = "zout.wrdata",
+) -> str:
+    """Render a native ngspice AC closed-loop output impedance deck."""
+    c_load = cfg.sweep.c_load_f if c_load_f is None else float(c_load_f)
+    r_esr = cfg.sweep.r_esr_ohm if r_esr_ohm is None else float(r_esr_ohm)
+    rlc_block = _zout_rlc_netlist(cfg, "vout", "0")
+    ext_lines: list[str] = []
+    if c_load > 0.0:
+        if r_esr > 0.0:
+            ext_lines.extend(
+                [
+                    f"Resr vout n_esr {_fmt(r_esr)} noisy=0",
+                    f"Cload n_esr 0 {_fmt(c_load)}",
+                ]
+            )
+        else:
+            ext_lines.append(f"Cload vout 0 {_fmt(c_load)}")
+    ext_block = ("\n".join(ext_lines) + "\n") if ext_lines else ""
+    return f"""* configurable_vref ngspice native AC Z_out sweep
+{rlc_block}
+{ext_block}Itest 0 vout dc 0 ac 1
+.options reltol=1e-7 abstol=1e-12 vntol=1e-9
+.temp {_fmt(cfg.t0_c)}
+.control
+  ac dec {int(cfg.sweep.points_per_decade)} {_fmt(cfg.sweep.f_start_hz)} {_fmt(cfg.sweep.f_stop_hz)}
+  set numdgt=12
+  set wr_singlescale
+  wrdata {wrdata_name} v(vout)
+  quit
+.endc
+.end
+"""
+
+
+def render_load_step_netlist(
+    cfg: VrefConfig,
+    *,
+    i_step_a: float | None = None,
+    c_load_f: float | None = None,
+    r_esr_ohm: float | None = None,
+    wrdata_name: str = "load_step.wrdata",
+) -> str:
+    """Render a native ngspice ``.tran`` load-step deck with ``Z_out(s)`` + ``C_LOAD/R_ESR``."""
+    i_step = cfg.sweep.load_step_i_a if i_step_a is None else float(i_step_a)
+    c_load = cfg.sweep.load_step_c_load_f if c_load_f is None else float(c_load_f)
+    r_esr = cfg.sweep.load_step_r_esr_ohm if r_esr_ohm is None else float(r_esr_ohm)
+    t_start = cfg.sweep.load_step_t_start_s
+    t_edge = max(cfg.sweep.load_step_t_edge_s, 1.0e-12)
+    t_fall = t_start + cfg.sweep.load_step_t_pulse_s
+    t_stop = cfg.sweep.load_step_duration_s
+    t_step = t_stop / max(cfg.sweep.load_step_points - 1, 1)
+
+    temp_terms = temp_spice_expression("temper-T0", cfg)
+    line_terms = line_spice_expression("V(vdd)-VDD_NOM", cfg)
+    v0_core = f"V_NOM + V_DRIFT + {temp_terms} {line_terms}"
+
+    r_out = cfg.effective_r_out_ohm()
+    load_terms = load_spice_expression("I(Vsense)", cfg)
+    src_sub, sink_add = _clamp_expr_block(cfg, "I(Vsense)")
+    nl_expr = f"{load_terms}{src_sub}{sink_add} + {_fmt(r_out)}*I(Vsense)"
+    rlc_block = _zout_rlc_netlist(cfg, "n_z0", "vout", zero_bias=False)
+
+    ext_lines: list[str] = []
+    if c_load > 0.0:
+        if r_esr > 0.0:
+            ext_lines.extend(
+                [
+                    f"Resr vout n_esr {_fmt(r_esr)} noisy=0",
+                    f"Cload n_esr 0 {_fmt(c_load)}",
+                ]
+            )
+        else:
+            ext_lines.append(f"Cload vout 0 {_fmt(c_load)}")
+    ext_block = ("\n".join(ext_lines) + "\n") if ext_lines else ""
+
+    pwl_pts = (
+        f"0 0 {_fmt(t_start)} 0 {_fmt(t_start + t_edge)} {_fmt(i_step)} "
+        f"{_fmt(t_fall)} {_fmt(i_step)} {_fmt(t_fall + t_edge)} 0 {_fmt(t_stop)} 0"
+    )
+    return f"""* configurable_vref ngspice native load-step transient
+{_dc_param_block(cfg)}
+Vdd vdd 0 dc {_fmt(cfg.vdd_nom_v)}
+Bvdc n_vdc 0 V={{ {v0_core} }}
+Bvlim n_vlim 0 V={{ {_vlim_expr(cfg, "V(n_vdc)")} }}
+Vsense n_vlim n_nl dc 0
+Bnl n_z0 n_nl V={{ {nl_expr} }}
+{rlc_block}
+{ext_block}Istep vout 0 pwl({pwl_pts})
+.options reltol=1e-7 abstol=1e-12 vntol=1e-9
+.temp {_fmt(cfg.t0_c)}
+.control
+  tran {_fmt(t_step)} {_fmt(t_stop)} 0 {_fmt(t_step)}
+  set numdgt=12
+  set wr_singlescale
+  wrdata {wrdata_name} v(vout)
+  quit
+.endc
+.end
+"""
+
+
+def render_iq_dc_netlist(
+    cfg: VrefConfig,
+    *,
+    sweep_kind: str,
+    wrdata_name: str,
+) -> str:
+    """Render a native ngspice DC sweep for ``IQ(T)`` or ``IQ(Vdd)``."""
+    if sweep_kind == "temp":
+        start = cfg.sweep.temp_start_c
+        stop = cfg.sweep.temp_stop_c
+        step = (stop - start) / max(cfg.sweep.temp_points - 1, 1)
+        dc_cmd = f"dc temp {_fmt(start)} {_fmt(stop + 1.0e-9 * abs(step))} {_fmt(step)}"
+    elif sweep_kind == "vdd":
+        start = cfg.vdd_nom_v * cfg.sweep.vdd_scale_start
+        stop = cfg.vdd_nom_v * cfg.sweep.vdd_scale_stop
+        step = (stop - start) / max(cfg.sweep.vdd_points - 1, 1)
+        dc_cmd = f"dc Vdd {_fmt(start)} {_fmt(stop + 1.0e-9 * abs(step))} {_fmt(step)}"
+    else:
+        raise ValueError(f"Unsupported IQ DC sweep kind: {sweep_kind}")
+
+    iq_expr = (
+        "V(n_enact)*max(0.0, IQ_A + IQ_TC*(temper - T0) + IQ_VDD*(V(vdd) - VDD_NOM)) "
+        "+ (1.0 - V(n_enact))*IQ_SHDN"
+    )
+    return f"""* configurable_vref ngspice native IQ DC sweep ({sweep_kind})
+{_dc_param_block(cfg)}
+Vdd vdd 0 dc {_fmt(cfg.vdd_nom_v)}
+Ven en 0 dc {_fmt(cfg.vdd_nom_v)}
+Ben_act n_enact 0 V={{ 0.5*(1.0 + tanh((V(en) - V_EN_TH)/0.02)) }}
+Biq vdd 0 I={{ {iq_expr} }}
+.options reltol=1e-7 abstol=1e-15 vntol=1e-9
+.temp {_fmt(cfg.t0_c)}
+.control
+  {dc_cmd}
+  set numdgt=12
+  set wr_singlescale
+  wrdata {wrdata_name} i(Vdd)
+  quit
+.endc
+.end
+"""
+
+
+def render_iq_en_tran_netlist(
+    cfg: VrefConfig,
+    *,
+    wrdata_name: str = "iq_tran.wrdata",
+) -> str:
+    """Render a native ngspice dynamic EN toggle (OFF -> ON -> OFF) transient deck."""
+    t_on_start, t_edge, t_off_start, t_stop, n_pts = iq_shdn_timing(cfg)
+    t_step = t_stop / max(n_pts - 1, 1)
+    temp_terms = temp_spice_expression("temper-T0", cfg)
+    line_terms = line_spice_expression("V(vdd)-VDD_NOM", cfg)
+    v0_core = f"V_NOM + V_DRIFT + {temp_terms} {line_terms}"
+    pwl_pts = (
+        f"0 0 {_fmt(t_on_start)} 0 {_fmt(t_on_start + t_edge)} {_fmt(cfg.vdd_nom_v)} "
+        f"{_fmt(t_off_start)} {_fmt(cfg.vdd_nom_v)} {_fmt(t_off_start + t_edge)} 0 {_fmt(t_stop)} 0"
+    )
+    en_st_expr = (
+        "(V(n_en_st) - V(n_enact))*1e-9 / "
+        "(V(n_enact)*TAU_START + (1.0 - V(n_enact))*TAU_SHDN)"
+    )
+    alpha_cl = "min(1.0, max(0.0, V(n_en_st)))"
+    vout_expr = f"V(n_vlim)*{alpha_cl} + V_INIT*(1.0 - {alpha_cl})"
+    iq_expr = (
+        "V(n_enact)*max(0.0, IQ_A + IQ_TC*(temper - T0) + IQ_VDD*(V(vdd) - VDD_NOM)) "
+        "+ (1.0 - V(n_enact))*IQ_SHDN"
+    )
+    return f"""* configurable_vref ngspice native dynamic EN toggle transient
+{_dc_param_block(cfg)}
+Vdd vdd 0 dc {_fmt(cfg.vdd_nom_v)}
+Ven en 0 pwl({pwl_pts})
+Ben_act n_enact 0 V={{ 0.5*(1.0 + tanh((V(en) - V_EN_TH)/0.02)) }}
+Cen_st n_en_st 0 1e-9
+Ben_st n_en_st 0 I={{ {en_st_expr} }}
+Bvdc n_vdc 0 V={{ {v0_core} }}
+Bvlim n_vlim 0 V={{ {_vlim_expr(cfg, "V(n_vdc)")} }}
+Bvout vout 0 V={{ {vout_expr} }}
+Rload vout 0 1e12 noisy=0
+Biq vdd 0 I={{ {iq_expr} }}
+.options reltol=1e-7 abstol=1e-15 vntol=1e-9
+.temp {_fmt(cfg.t0_c)}
+.control
+  tran {_fmt(t_step)} {_fmt(t_stop)} 0 {_fmt(t_step)}
+  set numdgt=12
+  set wr_singlescale
+  wrdata {wrdata_name} v(en) v(vout) i(Vdd)
   quit
 .endc
 .end
@@ -450,3 +756,112 @@ def simulate_startup_ngspice(cfg: VrefConfig, output_dir: Path) -> StartupResult
     )
     time_s, vout_v = read_ngspice_wrdata_real(wrdata_path)
     return build_startup_result(cfg, time_s, vout_v, source="ngspice")
+
+
+def simulate_zout_ngspice(
+    cfg: VrefConfig,
+    output_dir: Path,
+    *,
+    c_load_f: float | None = None,
+    r_esr_ohm: float | None = None,
+) -> ZoutResult:
+    """Run native ngspice AC output impedance sweep and parse ``zout.wrdata``."""
+    work_dir = output_dir / "logs" / "ngspice"
+    wrdata_name = "zout.wrdata"
+    netlist = render_zout_netlist(
+        cfg, c_load_f=c_load_f, r_esr_ohm=r_esr_ohm, wrdata_name=wrdata_name
+    )
+    wrdata_path, _ = run_ngspice_netlist(
+        netlist, work_dir=work_dir, stem="zout", wrdata_name=wrdata_name
+    )
+    freq_hz, z_ac = read_ngspice_wrdata_complex(wrdata_path)
+    return build_zout_result(
+        cfg,
+        freq_hz,
+        z_ac,
+        c_load_f=c_load_f,
+        r_esr_ohm=r_esr_ohm,
+        source="ngspice",
+    )
+
+
+def simulate_load_step_ngspice(
+    cfg: VrefConfig,
+    output_dir: Path,
+    *,
+    i_step_a: float | None = None,
+    c_load_f: float | None = None,
+    r_esr_ohm: float | None = None,
+) -> LoadStepResult:
+    """Run native ngspice load-step transient and parse ``load_step.wrdata``."""
+    work_dir = output_dir / "logs" / "ngspice"
+    wrdata_name = "load_step.wrdata"
+    netlist = render_load_step_netlist(
+        cfg,
+        i_step_a=i_step_a,
+        c_load_f=c_load_f,
+        r_esr_ohm=r_esr_ohm,
+        wrdata_name=wrdata_name,
+    )
+    wrdata_path, _ = run_ngspice_netlist(
+        netlist, work_dir=work_dir, stem="load_step", wrdata_name=wrdata_name
+    )
+    time_s, vout_v = read_ngspice_wrdata_real(wrdata_path)
+    return build_load_step_result(
+        cfg,
+        time_s,
+        vout_v,
+        i_step_a=i_step_a,
+        c_load_f=c_load_f,
+        r_esr_ohm=r_esr_ohm,
+        source="ngspice",
+    )
+
+
+def simulate_iq_shdn_ngspice(cfg: VrefConfig, output_dir: Path) -> IqShdnResult:
+    """Run native ngspice IQ(T), IQ(Vdd), and dynamic EN toggle benches."""
+    work_dir = output_dir / "logs" / "ngspice"
+
+    temp_wr = "iq_temp.wrdata"
+    temp_path, _ = run_ngspice_netlist(
+        render_iq_dc_netlist(cfg, sweep_kind="temp", wrdata_name=temp_wr),
+        work_dir=work_dir,
+        stem="iq_temp",
+        wrdata_name=temp_wr,
+    )
+    temp_c, raw_i_temp = read_ngspice_wrdata_real(temp_path)
+    iq_vs_temp = -raw_i_temp
+
+    vdd_wr = "iq_vdd.wrdata"
+    vdd_path, _ = run_ngspice_netlist(
+        render_iq_dc_netlist(cfg, sweep_kind="vdd", wrdata_name=vdd_wr),
+        work_dir=work_dir,
+        stem="iq_vdd",
+        wrdata_name=vdd_wr,
+    )
+    vdd_v, raw_i_vdd = read_ngspice_wrdata_real(vdd_path)
+    iq_vs_vdd = -raw_i_vdd
+
+    tran_wr = "iq_tran.wrdata"
+    tran_path, _ = run_ngspice_netlist(
+        render_iq_en_tran_netlist(cfg, wrdata_name=tran_wr),
+        work_dir=work_dir,
+        stem="iq_tran",
+        wrdata_name=tran_wr,
+    )
+    time_s, sigs = read_ngspice_wrdata_multi(tran_path, num_signals=3)
+    ven_v, vout_v, raw_idd = sigs[0], sigs[1], sigs[2]
+    idd_a = -raw_idd
+
+    return build_iq_shdn_result(
+        cfg,
+        temp_c=temp_c,
+        iq_vs_temp_a=iq_vs_temp,
+        vdd_v=vdd_v,
+        iq_vs_vdd_a=iq_vs_vdd,
+        time_s=time_s,
+        ven_v=ven_v,
+        vout_v=vout_v,
+        idd_a=idd_a,
+        source="ngspice",
+    )

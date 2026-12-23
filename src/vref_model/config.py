@@ -35,6 +35,16 @@ class BenchSweepConfig:
     startup_duration_s: float = 500e-6
     startup_points: int = 2000
     settle_epsilon_frac: float = 0.001
+    c_load_f: float = 0.0
+    r_esr_ohm: float = 0.0
+    load_step_i_a: float = 5.0e-3
+    load_step_c_load_f: float = 1.0e-6
+    load_step_r_esr_ohm: float = 0.2
+    load_step_t_start_s: float = 10.0e-6
+    load_step_t_edge_s: float = 1.0e-6
+    load_step_t_pulse_s: float = 100.0e-6
+    load_step_duration_s: float = 220.0e-6
+    load_step_points: int = 2201
 
     @property
     def num_decades(self) -> float:
@@ -123,8 +133,11 @@ class VrefConfig:
     line_reg2_v_per_v2: float = 0.0
     line_reg_poly_v: tuple[float, ...] = field(default_factory=tuple)
     load_reg_v_per_a: float = 0.5
+    load_reg_sink_v_per_a: float = -1.0
     load_reg2_v_per_a2: float = 0.0
     load_reg_poly_v: tuple[float, ...] = field(default_factory=tuple)
+    isc_src_a: float = 0.0
+    isc_sink_a: float = 0.0
     psrr_dc_db: float = 80.0
     line_pole_hz: float = 100.0
     psrr_zero_hz: float = 0.0
@@ -132,12 +145,31 @@ class VrefConfig:
     line_psrr_split_hz: float = 0.0
     iq_a: float = 0.0
     iq_tc_a_per_c: float = 0.0
+    iq_vdd_a_per_v: float = 0.0
+    iq_shdn_a: float = 0.0
     r_out_ohm: float = 0.5
     load_pole_hz: float = 1.0e6
+    z_out_zero_hz: float = 0.0
     vdd_min_v: float = 1.5
     v_headroom_v: float = 0.3
+    v_dropout_smooth_v: float = 0.0
     tau_start_s: float = 50.0e-6
+    tau_shdn_s: float = 20.0e-6
+    v_en_th_v: float = 0.5
+    enable_dynamic_en: bool = False
     v_init_v: float = 0.0
+    thermal_hyst_ppm: float = 0.0
+    thermal_hyst_dir: float = 0.0
+    ltd_ppm_per_sqrt_khr: float = 0.0
+    operating_hours: float = 0.0
+    v_temp_t0_v: float = 0.575
+    v_temp_tc_v_per_c: float = 2.64e-3
+    r_temp_ohm: float = 1.0e3
+    r_trim_ohm: float = 100.0e3
+    v_trim_nom_v: float = 0.0
+    trim_sens_v_per_v: float = 0.0
+    trim_max_frac: float = 0.05
+    r_nr_ohm: float = 10.0e3
     rail_mode: RailMode = RailMode.SINGLE
     rail_mismatch_frac: float = 0.0
     sweep: BenchSweepConfig = BenchSweepConfig()

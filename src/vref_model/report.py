@@ -20,6 +20,9 @@ BENCH_FIGURES: tuple[tuple[str, str], ...] = (
     ("noise_spectrum.svg", "Output noise spectrum"),
     ("startup_waveform.svg", "Startup transient"),
     ("dropout_sweep.svg", "Dropout voltage"),
+    ("zout.svg", "Output impedance"),
+    ("load_step.svg", "Load-step transient"),
+    ("iq_shdn.svg", "IQ and dynamic EN/SHDN"),
 )
 
 METRIC_SECTIONS: tuple[str, ...] = (
@@ -30,6 +33,9 @@ METRIC_SECTIONS: tuple[str, ...] = (
     "noise",
     "startup",
     "dropout",
+    "zout",
+    "load_step",
+    "iq_shdn",
 )
 
 
