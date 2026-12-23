@@ -1,0 +1,183 @@
+// Configurable shunt voltage reference — behavioral Verilog-A macromodel.
+//
+// Supports 3-pin adjustable shunt references (e.g., TI TL431, TLV431) when
+// SHUNT_FIXED_MODE == 0 (sensing V(ref, anode)) and 2-pin fixed shunt
+// references (e.g., TI LM4040) when SHUNT_FIXED_MODE != 0 (sensing
+// V(cathode, anode)).
+//
+// DC Cathode Current Law (C-infinity smooth everywhere):
+//   v_sense   = (SHUNT_FIXED_MODE != 0) ? V(cathode, anode) : V(ref, anode)
+//   v_ref_eff = V_REF_V * (1 + OFFSET_FRAC) + sum_k TC_k * (T - T0)^k
+//               + V_RATIO_V_PER_V * (V(cathode, anode) - V_KA_NOM_V)
+//               + V(n_noi, anode)
+//   v_err     = v_sense - v_ref_eff
+//   i_leak    = I_OFF_A * tanh(max(V(cathode, anode), 0) / 0.1)
+//   i_knee    = I_K_MIN_A * 0.5 * (1 + tanh(0.5 * v_err / V_KNEE_V))
+//   i_reg_dc  = v_reg_w * ln(1 + exp(v_err / v_reg_w)) / Z_KA_OHM
+//   i_act_dc  = i_knee + i_reg_dc
+//
+// AC Dynamic Impedance Shaping (strictly biproper laplace_nd, zero DC shift):
+//   H_ac(s)   = s * (1/wp_ka - 1/wz_ka) / (1 + s/wz_ka)
+//   Y_act(s)  = g_dc * (1 + H_ac(s)) = g_dc * (1 + s/wp_ka) / (1 + s/wz_ka)
+//   Z_ka(s)   ~ Z_KA_OHM * (1 + s/wz_ka) / (1 + s/wp_ka)   [unity gain]
+//
+// Noise: internal node n_noi referenced to anode, injected into v_ref_eff so
+// closed-loop divider gain (1 + R1/R2) scales output noise automatically.
+
+`include "constants.vams"
+`include "disciplines.vams"
+
+(* instance_parameter_list = {V_REF_V, OFFSET_FRAC, T0_C, TC1_PPM_PER_C,
+    TC2_V_PER_C2, TC3_V_PER_C3, TC4_V_PER_C4, TC5_V_PER_C5, TC6_V_PER_C6,
+    SHUNT_FIXED_MODE, V_RATIO_V_PER_V, V_KA_NOM_V, I_REF_A,
+    I_K_MIN_A, I_OFF_A, Z_KA_OHM, Z_KA_ZERO_HZ, Z_KA_POLE_HZ,
+    V_KNEE_V, I_K_MAX_A,
+    EN_WHITE_V_PER_SQRT_HZ, EN_FLICKER_1HZ_V_PER_SQRT_HZ, EN_FLICKER_EF,
+    ENABLE_NOISE} *)
+module configurable_vref_shunt(cathode, anode, ref);
+
+    inout cathode, anode, ref;
+    electrical cathode, anode, ref;
+    electrical n_noi;
+
+    // Reference & Temperature
+    parameter real V_REF_V = 2.495;
+    parameter real OFFSET_FRAC = 0.0;
+    parameter real T0_C = 25.0;
+    parameter real TC1_PPM_PER_C = 0.0;
+    parameter real TC2_V_PER_C2 = 0.0;
+    parameter real TC3_V_PER_C3 = 0.0;
+    parameter real TC4_V_PER_C4 = 0.0;
+    parameter real TC5_V_PER_C5 = 0.0;
+    parameter real TC6_V_PER_C6 = 0.0;
+
+    // Mode & Line sensitivity
+    parameter integer SHUNT_FIXED_MODE = 0;
+    parameter real V_RATIO_V_PER_V = -1.4e-3;
+    parameter real V_KA_NOM_V = 2.495;
+    parameter real I_REF_A = 2.0e-6;
+
+    // Cathode Knee & Dynamic Impedance
+    parameter real I_K_MIN_A = 0.4e-3;
+    parameter real I_OFF_A = 0.1e-6;
+    parameter real Z_KA_OHM = 0.22;
+    parameter real Z_KA_ZERO_HZ = 200.0e3;
+    parameter real Z_KA_POLE_HZ = 2.0e6;
+    parameter real V_KNEE_V = 0.005;
+    parameter real I_K_MAX_A = 0.1;
+
+    // Noise
+    parameter real EN_WHITE_V_PER_SQRT_HZ = 48.0e-9;
+    parameter real EN_FLICKER_1HZ_V_PER_SQRT_HZ = 200.0e-9;
+    parameter real EN_FLICKER_EF = 1.0;
+    parameter real ENABLE_NOISE = 0.0;
+
+    real v_ka;
+    real v_ref_pin;
+    real v_sense;
+    real tc1_v_per_c;
+    real delta_t;
+    real delta_t2;
+    real delta_t3;
+    real v_temp;
+    real v_ref_eff;
+    real v_err;
+    real v_knee_pos;
+    real z_ka_eff;
+    real i_k_min_pos;
+    real v_reg_w;
+    real u_knee;
+    real u_reg;
+    real sp_reg;
+    real i_leak;
+    real i_knee;
+    real i_reg_dc;
+    real i_act_dc;
+    real wz_ka;
+    real wp_ka;
+    real z_ac_active;
+    real yac_n[0:1];
+    real yac_d[0:1];
+    real i_ac_raw;
+    real i_ac_delta;
+
+    analog begin
+        // Anode-referenced voltage noise source
+        if (ENABLE_NOISE > 0.5) begin
+            V(n_noi, anode) <+ white_noise(
+                                   EN_WHITE_V_PER_SQRT_HZ * EN_WHITE_V_PER_SQRT_HZ,
+                                   "thermal"
+                               )
+                             + flicker_noise(
+                                   EN_FLICKER_1HZ_V_PER_SQRT_HZ * EN_FLICKER_1HZ_V_PER_SQRT_HZ,
+                                   EN_FLICKER_EF,
+                                   "flicker"
+                               );
+        end else begin
+            V(n_noi, anode) <+ 0.0;
+        end
+
+        v_ka = V(cathode, anode);
+        v_ref_pin = V(ref, anode);
+        v_sense = (SHUNT_FIXED_MODE != 0) ? v_ka : v_ref_pin;
+
+        // Temperature drift polynomial (orders 1..6)
+        tc1_v_per_c = V_REF_V * TC1_PPM_PER_C * 1.0e-6;
+        delta_t = ($temperature - 273.15) - T0_C;
+        delta_t2 = delta_t * delta_t;
+        delta_t3 = delta_t2 * delta_t;
+        v_temp = tc1_v_per_c * delta_t
+               + TC2_V_PER_C2 * delta_t2
+               + TC3_V_PER_C3 * delta_t3
+               + TC4_V_PER_C4 * delta_t3 * delta_t
+               + TC5_V_PER_C5 * delta_t3 * delta_t2
+               + TC6_V_PER_C6 * delta_t3 * delta_t3;
+
+        v_ref_eff = V_REF_V * (1.0 + OFFSET_FRAC)
+                  + v_temp
+                  + V_RATIO_V_PER_V * (v_ka - V_KA_NOM_V)
+                  + V(n_noi, anode);
+        v_err = v_sense - v_ref_eff;
+
+        // C-infinity smooth cathode conductance law
+        v_knee_pos = max(V_KNEE_V, 1.0e-6);
+        z_ka_eff = max(Z_KA_OHM, 1.0e-6);
+        i_k_min_pos = max(I_K_MIN_A, 1.0e-9);
+        v_reg_w = max(1.0e-7, min(v_knee_pos, 0.25 * i_k_min_pos * z_ka_eff));
+
+        i_leak = I_OFF_A * tanh(max(v_ka, 0.0) / 0.1);
+        u_knee = v_err / v_knee_pos;
+        i_knee = i_k_min_pos * 0.5 * (1.0 + tanh(0.5 * u_knee));
+
+        u_reg = v_err / v_reg_w;
+        if (u_reg >= 0.0)
+            sp_reg = v_reg_w * (u_reg + ln(1.0 + exp(-u_reg)));
+        else
+            sp_reg = v_reg_w * ln(1.0 + exp(u_reg));
+        i_reg_dc = sp_reg / z_ka_eff;
+        i_act_dc = i_knee + i_reg_dc;
+
+        // Unconditional biproper laplace_nd AC impedance shaping (VACOMP-1840 compliant)
+        wz_ka = 2.0 * `M_PI * max(Z_KA_ZERO_HZ, 1.0);
+        wp_ka = 2.0 * `M_PI * max(Z_KA_POLE_HZ, 1.0);
+        z_ac_active = (Z_KA_ZERO_HZ > 0.0
+                       && Z_KA_POLE_HZ > 0.0
+                       && abs(Z_KA_POLE_HZ - Z_KA_ZERO_HZ) > 1.0e-6) ? 1.0 : 0.0;
+        yac_n[0] = 0.0;
+        yac_n[1] = (z_ac_active > 0.5) ? (1.0 / wp_ka - 1.0 / wz_ka) : (-1.0 / wz_ka);
+        yac_d[0] = 1.0;
+        yac_d[1] = 1.0 / wz_ka;
+        i_ac_raw = laplace_nd(i_act_dc, yac_n, yac_d);
+        i_ac_delta = (z_ac_active > 0.5) ? i_ac_raw : 0.0;
+
+        I(cathode, anode) <+ i_leak + i_act_dc + i_ac_delta;
+
+        // Reference pin input bias current in adjustable mode (+ 1 pS gmin for convergence)
+        if (SHUNT_FIXED_MODE == 0) begin
+            I(ref, anode) <+ I_REF_A * 0.5 * (1.0 + tanh((v_ref_pin - 0.5) / 0.1))
+                           + 1.0e-12 * v_ref_pin;
+        end else begin
+            I(ref, anode) <+ 1.0e-12 * v_ref_pin;
+        end
+    end
+endmodule
