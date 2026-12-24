@@ -263,7 +263,7 @@ def simulate_load_step(
         f_lo = f_cur
         f_hi = f_cur
         if f_cur < 0.0:
-            for _ in range(30):
+            for _ in range(50):
                 hi = lo + span
                 f_hi = f_eval(hi)
                 if f_hi >= 0.0:
@@ -272,7 +272,7 @@ def simulate_load_step(
                 f_lo = f_hi
                 span *= 2.0
         else:
-            for _ in range(30):
+            for _ in range(50):
                 lo = hi - span
                 f_lo = f_eval(lo)
                 if f_lo <= 0.0:
@@ -284,7 +284,7 @@ def simulate_load_step(
         bracketed = f_lo <= 0.0 <= f_hi
         if bracketed:
             i_cur = 0.5 * (lo + hi)
-            for _ in range(60):
+            for _ in range(80):
                 f_cur = f_eval(i_cur)
                 if abs(f_cur) <= 1.0e-13 or (hi - lo) <= 1.0e-13 * max(1.0, abs(i_cur)):
                     return i_cur
@@ -300,19 +300,39 @@ def simulate_load_step(
                         i_cur = cand
                         continue
                 i_cur = 0.5 * (lo + hi)
-            return i_cur
+            if abs(f_eval(i_cur)) <= 1.0e-9 * max(1.0, abs(rhs)):
+                return i_cur
 
-        # Non-bracketed fallback (e.g. non-monotone negative HF slope)
-        for _ in range(25):
+        # Non-bracketed damped Newton fallback with strict residual verification
+        res_tol = 1.0e-9 * max(1.0, abs(rhs))
+        for _ in range(40):
+            if abs(f_cur) <= 1.0e-13:
+                return i_cur
             di = max(1.0e-9, 1.0e-6 * max(abs(i_cur), i_scale))
             df = (f_eval(i_cur + di) - f_eval(i_cur - di)) / (2.0 * di)
             if abs(df) <= 1.0e-15:
                 break
-            step = f_cur / df
-            i_cur -= step
-            f_cur = f_eval(i_cur)
-            if abs(step) <= 1.0e-13 or abs(f_cur) <= 1.0e-13:
+            raw_step = f_cur / df
+            alpha = 1.0
+            improved = False
+            while alpha >= 1.0 / 1024.0:
+                cand_i = i_cur - alpha * raw_step
+                cand_f = f_eval(cand_i)
+                if abs(cand_f) < abs(f_cur):
+                    i_cur = cand_i
+                    f_cur = cand_f
+                    improved = True
+                    break
+                alpha *= 0.5
+            if not improved:
                 break
+            if abs(alpha * raw_step) <= 1.0e-13 and abs(f_cur) <= res_tol:
+                return i_cur
+        if abs(f_cur) > res_tol:
+            raise RuntimeError(
+                f"load_step implicit solver failed to converge "
+                f"(residual={f_cur:.3e} V > {res_tol:.3e} V)"
+            )
         return i_cur
 
     u_c = 0.0

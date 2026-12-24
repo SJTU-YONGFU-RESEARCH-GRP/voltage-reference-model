@@ -213,7 +213,7 @@ def z_out_transfer(
     r_dc0, r_ac_base = z_out_dc_and_ac_base(cfg)
     if r_ac_base <= 0.0 or cfg.load_pole_hz <= 0.0:
         return np.full_like(s, r_dc0, dtype=np.complex128)
-    wp = 2.0 * np.pi * max(cfg.load_pole_hz, 1.0e-30)
+    wp = 2.0 * np.pi * max(cfg.load_pole_hz, 1.0)
     if cfg.z_out_zero_hz > 0.0:
         wz = 2.0 * np.pi * cfg.z_out_zero_hz
         h_z = (1.0 + s / wz) / (1.0 + s / wp)
