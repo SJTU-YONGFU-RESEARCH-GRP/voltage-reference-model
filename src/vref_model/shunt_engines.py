@@ -347,8 +347,6 @@ def simulate_shunt_noise_ngspice(cfg: ShuntVrefConfig, output_dir: Path) -> Shun
         netlist, work_dir=work_dir, stem="shunt_noise", wrdata_name=wrdata_name
     )
     freq_hz, en = read_ngspice_wrdata_real(wrdata_path)
-    if not cfg.noise_enabled:
-        en = np.zeros_like(en)
     return build_shunt_noise_result(cfg, freq_hz, en, source="ngspice")
 
 
@@ -529,6 +527,4 @@ def simulate_shunt_noise_spectre(cfg: ShuntVrefConfig, output_dir: Path) -> Shun
     raw_dir, _ = run_spectre_deck(deck, work_dir=work_dir, stem="shunt_noise")
     psf = _resolve_shunt_psf(raw_dir, ("noise1.noise", "noise1.noi"))
     freq_hz, en = extract_psf_real_trace(psf, sweep_key="freq", signal_key="out")
-    if not cfg.noise_enabled:
-        en = np.zeros_like(en)
     return build_shunt_noise_result(cfg, freq_hz, en, source="spectre")

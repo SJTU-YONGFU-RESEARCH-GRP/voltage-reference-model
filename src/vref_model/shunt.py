@@ -249,13 +249,15 @@ def shunt_total_current_dc(
     vka_v: float,
     temp_c: float | None = None,
 ) -> float:
-    """Return total cathode-node bias current ``I_K + I_divider`` (A)."""
+    """Return total cathode-node bias current ``I_K + I_divider`` or ``I_K + I_REF`` (A)."""
     i_k = shunt_ik_dc(cfg, vka_v, temp_c)
-    if not cfg.has_divider:
-        return i_k
-    v_ref_pin = shunt_vref_pin(cfg, vka_v)
-    i_div = (vka_v - v_ref_pin) / cfg.r1_ohm
-    return float(i_k + i_div)
+    if cfg.has_divider:
+        v_ref_pin = shunt_vref_pin(cfg, vka_v)
+        i_div = (vka_v - v_ref_pin) / cfg.r1_ohm
+        return float(i_k + i_div)
+    if not cfg.shunt_fixed_mode:
+        return float(i_k + shunt_ref_pin_bias_a(cfg, vka_v))
+    return i_k
 
 
 def solve_shunt_vka(
@@ -303,6 +305,9 @@ def solve_shunt_vka(
             g_ref = _shunt_ref_pin_bias_deriv_s(cfg, v_r)
             dvr_dvka = g1 / (g1 + g2 + g_ref)
             didiv_dvka = g1 * (1.0 - dvr_dvka)
+        elif not cfg.shunt_fixed_mode:
+            dvr_dvka = 1.0
+            didiv_dvka = _shunt_ref_pin_bias_deriv_s(cfg, v)
         else:
             dvr_dvka = 1.0
             didiv_dvka = 0.0
@@ -336,6 +341,9 @@ def _shunt_small_signal_params(
         g_ref = _shunt_ref_pin_bias_deriv_s(cfg, v_r)
         dvr_dvka = g1 / (g1 + g2 + g_ref)
         didiv_dvka = g1 * (1.0 - dvr_dvka)
+    elif not cfg.shunt_fixed_mode:
+        dvr_dvka = 1.0
+        didiv_dvka = _shunt_ref_pin_bias_deriv_s(cfg, vka)
     else:
         dvr_dvka = 1.0
         didiv_dvka = 0.0

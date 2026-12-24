@@ -7,10 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import numpy as np
-
 from vref_model.config import VrefConfig
-from vref_model.core import drift_delta_v
+from vref_model.core import drift_delta_v, z_out_dc_and_ac_base
 from vref_model.dropout import DropoutResult, build_dropout_result
 from vref_model.io import (
     read_ngspice_wrdata_complex,
@@ -130,49 +128,39 @@ def _zout_rlc_netlist(
     cfg: VrefConfig,
     node_a: str,
     node_b: str,
-    *,
-    zero_bias: bool = True,
 ) -> str:
-    """Emit exact passive RLC equivalent of internal ``Z_out(s)`` between two nodes."""
-    if zero_bias and cfg.load_reg_sink_v_per_a >= 0.0:
-        r_out = 0.5 * (cfg.load_reg_v_per_a + cfg.load_reg_sink_v_per_a)
-    else:
-        r_out = cfg.effective_r_out_ohm()
+    """Emit exact linear SPICE equivalent of ``Z_out(s) = r_dc0 + r_ac_base*(H_z(s) - 1)``."""
+    r_dc0, r_ac_base = z_out_dc_and_ac_base(cfg)
     wp = 2.0 * math.pi * max(cfg.load_pole_hz, 1.0)
-    if cfg.z_out_zero_hz <= 0.0:
-        c_p = 1.0 / (wp * max(r_out, 1.0e-12))
-        return "\n".join(
-            [
-                f"Rz_p {node_a} {node_b} {_fmt(r_out)} noisy=0",
-                f"Cz_p {node_a} {node_b} {_fmt(c_p)}",
-            ]
-        )
+    if r_ac_base > 0.0 and cfg.load_pole_hz > 0.0:
+        if cfg.z_out_zero_hz > 0.0:
+            wz = 2.0 * math.pi * cfg.z_out_zero_hz
+            k_z = (wp / wz) - 1.0
+        else:
+            k_z = -1.0
+    else:
+        k_z = 0.0
 
-    wz = 2.0 * math.pi * cfg.z_out_zero_hz
-    if abs(wz - wp) <= 1.0e-9 * wp:
-        return f"Rz_eq {node_a} {node_b} {_fmt(r_out)} noisy=0"
+    if abs(k_z) <= 1.0e-12 or r_ac_base <= 0.0:
+        if abs(r_dc0) <= 1.0e-15:
+            return f"Vz_dc {node_a} {node_b} dc 0"
+        return f"Rz_dc {node_a} {node_b} {_fmt(r_dc0)} noisy=0"
 
-    if wz < wp:
-        ratio = wz / wp
-        r0 = r_out / (1.0 - ratio)
-        rp = r_out / ratio
-        l_ser = r0 / wz
-        return "\n".join(
-            [
-                f"Rz_s {node_a} n_zrl {_fmt(r0)} noisy=0",
-                f"Lz_s n_zrl {node_b} {_fmt(l_ser)}",
-                f"Rz_p {node_a} {node_b} {_fmt(rp)} noisy=0",
-            ]
-        )
-
-    r_inf = r_out * (wp / wz)
-    r1 = r_out - r_inf
-    c1 = 1.0 / (wp * r1)
+    dc_elem = (
+        "Vz_dc n_z0 n_zac dc 0"
+        if abs(r_dc0) <= 1.0e-15
+        else f"Rz_dc n_z0 n_zac {_fmt(r_dc0)} noisy=0"
+    )
+    c_p = 1.0 / wp
     return "\n".join(
         [
-            f"Rz_inf {node_a} n_zrc {_fmt(r_inf)} noisy=0",
-            f"Rz_1 n_zrc {node_b} {_fmt(r1)} noisy=0",
-            f"Cz_1 n_zrc {node_b} {_fmt(c1)}",
+            f"Vsense_z {node_a} n_z0 dc 0",
+            dc_elem,
+            f"Hx_drv n_xdrv 0 Vsense_z {_fmt(r_ac_base)}",
+            "Rx_lp n_xdrv n_x 1.0 noisy=0",
+            f"Cx_lp n_x 0 {_fmt(c_p)}",
+            f"Ezac1 n_zac n_zmid n_xdrv 0 {_fmt(k_z)}",
+            f"Ezac2 n_zmid {node_b} n_x 0 {_fmt(-k_z)}",
         ]
     )
 
@@ -288,7 +276,12 @@ def render_psrr_netlist(
             ]
         )
     else:
-        out_block = f"Epsrr vout 0 {final_stage} 0 {_fmt(k_psrr)}"
+        out_block = "\n".join(
+            [
+                f"Epsrr_main n_ps_main 0 {final_stage} 0 {_fmt(k_psrr)}",
+                f"Epsrr_dc vout n_ps_main n_dvdd 0 {_fmt(k_dc - k_psrr)}",
+            ]
+        )
 
     stages_block = "\n".join(stage_lines)
     return f"""* configurable_vref ngspice native AC PSRR sweep
@@ -495,13 +488,42 @@ def render_load_step_netlist(
 
     temp_terms = temp_spice_expression("temper-T0", cfg)
     line_terms = line_spice_expression("V(vdd)-VDD_NOM", cfg)
-    v0_core = f"V_NOM + V_DRIFT + {temp_terms} {line_terms}"
+    load_terms = load_spice_expression("V(n_i)", cfg)
+    src_sub, sink_add = _clamp_expr_block(cfg, "V(n_i)")
+    vout_raw = f"V_NOM + V_DRIFT + {temp_terms} {line_terms} {load_terms}{src_sub}{sink_add}"
+    vout_core = vout_raw
+    if cfg.isc_src_a > 0.0:
+        vout_core = f"max(0.0, {vout_core})"
+    if cfg.isc_sink_a > 0.0:
+        vout_core = f"min(V(vdd), {vout_core})"
 
-    r_out = cfg.effective_r_out_ohm()
-    load_terms = load_spice_expression("I(Vsense)", cfg)
-    src_sub, sink_add = _clamp_expr_block(cfg, "I(Vsense)")
-    nl_expr = f"{load_terms}{src_sub}{sink_add} + {_fmt(r_out)}*I(Vsense)"
-    rlc_block = _zout_rlc_netlist(cfg, "n_z0", "vout", zero_bias=False)
+    _, r_ac_base = z_out_dc_and_ac_base(cfg)
+    wp = 2.0 * math.pi * max(cfg.load_pole_hz, 1.0)
+    if r_ac_base > 0.0 and cfg.load_pole_hz > 0.0:
+        if cfg.z_out_zero_hz > 0.0:
+            wz = 2.0 * math.pi * cfg.z_out_zero_hz
+            k_z = (wp / wz) - 1.0
+        else:
+            k_z = -1.0
+    else:
+        k_z = 0.0
+
+    if r_ac_base > 0.0 and cfg.load_pole_hz > 0.0 and abs(k_z) > 1.0e-12:
+        c_p = 1.0 / wp
+        ac_zout_block = (
+            "\n".join(
+                [
+                    f"Gx_drv 0 n_x n_i 0 {_fmt(r_ac_base)}",
+                    "Rx_lp n_x 0 1.0 noisy=0",
+                    f"Cx_lp n_x 0 {_fmt(c_p)}",
+                ]
+            )
+            + "\n"
+        )
+        zac_term = f" - ({_fmt(k_z)})*({_fmt(r_ac_base)}*V(n_i) - V(n_x))"
+    else:
+        ac_zout_block = ""
+        zac_term = ""
 
     ext_lines: list[str] = []
     if c_load > 0.0:
@@ -523,11 +545,10 @@ def render_load_step_netlist(
     return f"""* configurable_vref ngspice native load-step transient
 {_dc_param_block(cfg)}
 Vdd vdd 0 dc {_fmt(cfg.vdd_nom_v)}
-Bvdc n_vdc 0 V={{ {v0_core} }}
+Bvdc n_vdc 0 V={{ {vout_core} }}
 Bvlim n_vlim 0 V={{ {_vlim_expr(cfg, "V(n_vdc)")} }}
-Vsense n_vlim n_nl dc 0
-Bnl n_z0 n_nl V={{ {nl_expr} }}
-{rlc_block}
+{ac_zout_block}Bkvl n_i 0 I={{ V(vout) - (V(n_vlim){zac_term}) }}
+Gout 0 vout n_i 0 1.0
 {ext_block}Istep vout 0 pwl({pwl_pts})
 .options reltol=1e-7 abstol=1e-12 vntol=1e-9
 .temp {_fmt(cfg.t0_c)}
@@ -741,8 +762,6 @@ def simulate_noise_ngspice(cfg: VrefConfig, output_dir: Path) -> NoiseSimulation
         netlist, work_dir=work_dir, stem="noise", wrdata_name=wrdata_name
     )
     freq_hz, en = read_ngspice_wrdata_real(wrdata_path)
-    if not cfg.noise.enabled:
-        en = np.zeros_like(en)
     return build_noise_result(cfg, freq_hz, en, source="ngspice")
 
 

@@ -166,6 +166,7 @@ module configurable_vref_ext(vout, vdd, vss, en, trim, temp_out, nr);
     real sp_d[0:1];
     real v_sp_lp;
     real v_line_split_ac;
+    real r_dc0;
     real r_out_eff;
     real v_zout_in;
     real wp_load;
@@ -333,8 +334,11 @@ module configurable_vref_ext(vout, vdd, vss, en, trim, temp_out, nr);
         v_line_ac = v_line_ac + v_line_split_ac;
 
         // AC-only output impedance pole/zero shaping (unconditional laplace_nd, zero DC double-counting)
-        r_out_eff = (R_OUT_OHM > 0.0) ? R_OUT_OHM : 0.0;
-        v_zout_in = (LOAD_REG_SINK_V_PER_A >= 0.0) ? (r_load_lin * iload) : (r_out_eff * iload);
+        r_dc0 = (LOAD_REG_SINK_V_PER_A >= 0.0)
+            ? (0.5 * (LOAD_REG_V_PER_A + LOAD_REG_SINK_V_PER_A))
+            : LOAD_REG_V_PER_A;
+        r_out_eff = (R_OUT_OHM > 0.0) ? R_OUT_OHM : r_dc0;
+        v_zout_in = r_out_eff * iload;
         wp_load = 2.0 * `M_PI * max(LOAD_POLE_HZ, 1.0);
         wz_out = (Z_OUT_ZERO_HZ > 0.0) ? (2.0 * `M_PI * Z_OUT_ZERO_HZ) : 1.0;
         zout_c1 = (Z_OUT_ZERO_HZ > 0.0) ? ((1.0 / wz_out) - (1.0 / wp_load)) : (-1.0 / wp_load);
@@ -343,7 +347,7 @@ module configurable_vref_ext(vout, vdd, vss, en, trim, temp_out, nr);
         zout_d[0] = 1.0;
         zout_d[1] = 1.0 / wp_load;
         v_zout_raw = laplace_nd(v_zout_in, zout_n, zout_d);
-        v_zout_ac = (R_OUT_OHM > 0.0 && LOAD_POLE_HZ > 0.0 && abs(zout_c1) > 1.0e-30)
+        v_zout_ac = (r_out_eff > 0.0 && LOAD_POLE_HZ > 0.0 && abs(zout_c1) > 1.0e-30)
             ? v_zout_raw
             : 0.0;
 

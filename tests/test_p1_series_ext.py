@@ -582,3 +582,104 @@ def test_spectre_7pin_ext_temp_trim_and_nr_cap(tmp_path: Path) -> None:
 
     # Zero ahdlSimDB leftovers
     assert list(tmp_path.rglob("*ahdlSimDB*")) == []
+
+
+@pytest.mark.skipif(
+    not (_has_ngspice() and _has_spectre()),
+    reason="Both ngspice and Cadence Spectre are required",
+)
+def test_r1_zout_and_load_step_3engine_edge_cases(tmp_path: Path) -> None:
+    """R1 #2, #3, #4, #6: asymmetric+indep R_OUT, lossless C_LOAD NL, and ISC overload clamp."""
+    # 1. R1 #2 & #6: asymmetric load reg AND independent r_out_ohm != load_reg_v_per_a
+    cfg_asym_indep = VrefConfig(
+        v_nom_v=2.5,
+        vdd_nom_v=5.0,
+        offset_frac=0.0,
+        load_reg_v_per_a=0.5,
+        load_reg_sink_v_per_a=2.5,
+        r_out_ohm=0.8,
+        load_pole_hz=200.0e3,
+        z_out_zero_hz=2.0e3,
+        sweep=BenchSweepConfig(
+            c_load_f=1.0e-6,
+            r_esr_ohm=0.2,
+            load_step_i_a=5.0e-3,
+            load_step_c_load_f=1.0e-6,
+            load_step_r_esr_ohm=0.2,
+        ),
+    )
+    py_z = simulate_zout(cfg_asym_indep)
+    ng_z = simulate_zout_ngspice(cfg_asym_indep, tmp_path / "asym_ng")
+    sp_z = simulate_zout_spectre(cfg_asym_indep, tmp_path / "asym_sp")
+    # DC impedance at I=0 is r_dc0 = 0.5*(0.5 + 2.5) = 1.5 Ohm (not 0.8 Ohm)
+    assert py_z["zout_dc_ohm"] == pytest.approx(1.5, rel=1.0e-3)
+    assert ng_z["zout_dc_ohm"] == pytest.approx(py_z["zout_dc_ohm"], rel=5.0e-3)
+    assert sp_z["zout_dc_ohm"] == pytest.approx(py_z["zout_dc_ohm"], rel=5.0e-3)
+    assert ng_z["zout_peak_ohm"] == pytest.approx(py_z["zout_peak_ohm"], rel=5.0e-3)
+    assert sp_z["zout_peak_ohm"] == pytest.approx(py_z["zout_peak_ohm"], rel=5.0e-3)
+    assert ng_z["f_peak_hz"] == pytest.approx(py_z["f_peak_hz"], rel=5.0e-3)
+    assert sp_z["f_peak_hz"] == pytest.approx(py_z["f_peak_hz"], rel=5.0e-3)
+
+    py_ls = simulate_load_step(cfg_asym_indep)
+    ng_ls = simulate_load_step_ngspice(cfg_asym_indep, tmp_path / "asym_ng")
+    sp_ls = simulate_load_step_spectre(cfg_asym_indep, tmp_path / "asym_sp")
+    assert ng_ls["undershoot_v"] == pytest.approx(py_ls["undershoot_v"], rel=5.0e-3)
+    assert sp_ls["undershoot_v"] == pytest.approx(py_ls["undershoot_v"], rel=5.0e-3)
+    assert ng_ls["overshoot_v"] == pytest.approx(py_ls["overshoot_v"], rel=5.0e-3)
+    assert sp_ls["overshoot_v"] == pytest.approx(py_ls["overshoot_v"], rel=5.0e-3)
+
+    # 2. R1 #3: lossless C_LOAD (r_esr=0, z_out_zero_hz=0) with nonlinear/asymmetric load reg
+    cfg_lossless_nl = VrefConfig(
+        v_nom_v=2.5,
+        vdd_nom_v=5.0,
+        offset_frac=0.0,
+        load_reg_v_per_a=1.5,
+        load_reg_sink_v_per_a=0.5,
+        load_reg2_v_per_a2=40.0,
+        r_out_ohm=0.5,
+        load_pole_hz=200.0e3,
+        z_out_zero_hz=0.0,
+        sweep=BenchSweepConfig(
+            load_step_i_a=10.0e-3,
+            load_step_c_load_f=1.0e-6,
+            load_step_r_esr_ohm=0.0,
+        ),
+    )
+    py_ll = simulate_load_step(cfg_lossless_nl)
+    ng_ll = simulate_load_step_ngspice(cfg_lossless_nl, tmp_path / "ll_ng")
+    sp_ll = simulate_load_step_spectre(cfg_lossless_nl, tmp_path / "ll_sp")
+    # Nonlinear load droop at 10 mA = 1.5*10m + 40*(10m)^2 = 19.0 mV (vs 5.0 mV linear r_out)
+    assert py_ll["undershoot_v"] == pytest.approx(19.0e-3, rel=1.0e-2)
+    assert ng_ll["undershoot_v"] == pytest.approx(py_ll["undershoot_v"], rel=1.0e-2)
+    assert sp_ll["undershoot_v"] == pytest.approx(py_ll["undershoot_v"], rel=1.0e-2)
+
+    # 3. R1 #4: ISC overload (I_step = 30 mA > ISC_SRC_A = 20 mA) clamps >= 0 V across all 3 engines
+    cfg_isc_step = VrefConfig(
+        v_nom_v=2.5,
+        vdd_nom_v=5.0,
+        offset_frac=0.0,
+        load_reg_v_per_a=0.5,
+        r_out_ohm=0.5,
+        load_pole_hz=200.0e3,
+        z_out_zero_hz=2.0e3,
+        isc_src_a=20.0e-3,
+        sweep=BenchSweepConfig(
+            load_step_i_a=30.0e-3,
+            load_step_c_load_f=0.1e-6,
+            load_step_r_esr_ohm=0.2,
+        ),
+    )
+    py_ov = simulate_load_step(cfg_isc_step)
+    ng_ov = simulate_load_step_ngspice(cfg_isc_step, tmp_path / "ov_ng")
+    sp_ov = simulate_load_step_spectre(cfg_isc_step, tmp_path / "ov_sp")
+    # Mid-pulse steady plateau (~80 us) clamps cleanly at 0.0 V (no -0.502 V DC excursion)
+    t_mid = 80.0e-6
+    py_mid = float(np.interp(t_mid, py_ov["time_s"], py_ov["vout_v"]))
+    ng_mid = float(np.interp(t_mid, ng_ov["time_s"], ng_ov["vout_v"]))
+    sp_mid = float(np.interp(t_mid, sp_ov["time_s"], sp_ov["vout_v"]))
+    assert py_mid == pytest.approx(0.0, abs=1.0e-3)
+    assert ng_mid == pytest.approx(0.0, abs=1.0e-3)
+    assert sp_mid == pytest.approx(0.0, abs=1.0e-3)
+    assert ng_ov["undershoot_v"] == pytest.approx(py_ov["undershoot_v"], rel=0.01)
+    assert sp_ov["undershoot_v"] == pytest.approx(py_ov["undershoot_v"], rel=0.01)
+    assert list(tmp_path.rglob("*ahdlSimDB*")) == []

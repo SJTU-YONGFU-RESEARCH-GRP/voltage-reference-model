@@ -8,8 +8,6 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
-import numpy as np
-
 from vref_model.config import VrefConfig
 from vref_model.dropout import DropoutResult, build_dropout_result
 from vref_model.io import (
@@ -411,10 +409,15 @@ def render_spectre_deck(
     if bench == "startup":
         t_stop = cfg.sweep.startup_duration_s
         t_maxstep = t_stop / max(cfg.sweep.startup_points - 1, 1)
+        ven_line = (
+            f"Ven (en 0) vsource type=pwl wave=[0 0 1e-12 {_fmt(cfg.vdd_nom_v)}]\n"
+            if cfg.enable_dynamic_en
+            else f"Ven (en 0) vsource dc={_fmt(cfg.vdd_nom_v)}\n"
+        )
         return (
             header
             + f"Vdd (vdd 0) vsource dc={_fmt(cfg.vdd_nom_v)}\n"
-            + f"Ven (en 0) vsource dc={_fmt(cfg.vdd_nom_v)}\n"
+            + ven_line
             + inst
             + "\n"
             + "save vout\n"
@@ -629,8 +632,6 @@ def simulate_noise_spectre(cfg: VrefConfig, output_dir: Path) -> NoiseSimulation
     raw_dir, _ = run_spectre_deck(deck, work_dir=work_dir, stem="noise")
     psf = _resolve_psf_file(raw_dir, ("noise1.noise", "noise1.noi"))
     freq_hz, en = extract_psf_real_trace(psf, sweep_key="freq", signal_key="out")
-    if not cfg.noise.enabled:
-        en = np.zeros_like(en)
     return build_noise_result(cfg, freq_hz, en, source="spectre")
 
 

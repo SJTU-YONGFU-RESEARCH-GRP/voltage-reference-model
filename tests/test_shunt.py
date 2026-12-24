@@ -472,3 +472,61 @@ def test_shunt_3engine_parity_lm4040_fixed_2pin(
         run_ngspice=_has_ngspice(),
         run_spectre=_has_spectre(),
     )
+
+
+@pytest.mark.skipif(
+    not (_has_ngspice() and _has_spectre()),
+    reason="Both ngspice and Cadence Spectre are required",
+)
+def test_shunt_r1_unity_low_ik_iref_kcl_and_disabled_noise(tmp_path: Path) -> None:
+    """R1 #1 & #17: unity-gain shorted REF bias current at 8 uA (< 0.01%) and native zero noise."""
+    from vref_model.shunt import ShuntSweepConfig
+
+    # R1 #1: TL431 unity-gain at low I_K = 8 uA with I_REF = 2 uA, V_KNEE = 0.28 V
+    cfg_low_ik = ShuntVrefConfig(
+        v_ref_v=2.495,
+        shunt_fixed_mode=False,
+        i_ref_a=2.0e-6,
+        i_k_min_a=0.4e-3,
+        i_off_a=0.1e-6,
+        z_ka_ohm=0.22,
+        v_knee_v=0.28,
+        r1_ohm=0.0,
+        r2_ohm=0.0,
+        enable_noise=False,
+        sweep=ShuntSweepConfig(
+            ik_start_scale=0.01,
+            ik_points=41,
+            ik_bias_a=8.0e-6,
+        ),
+    )
+
+    py_vka_8ua = solve_shunt_vka(cfg_low_ik, 8.0e-6)
+    ng_iv = simulate_shunt_iv_ngspice(cfg_low_ik, tmp_path / "ng_low")
+    sp_iv = simulate_shunt_iv_spectre(cfg_low_ik, tmp_path / "sp_low")
+
+    # Compare at exact simulated I_K grid points (zero interpolation curvature error)
+    py_ng_grid = np.array([solve_shunt_vka(cfg_low_ik, float(ik)) for ik in ng_iv["ik_a"]])
+    py_sp_grid = np.array([solve_shunt_vka(cfg_low_ik, float(ik)) for ik in sp_iv["ik_a"]])
+    assert np.max(np.abs(ng_iv["vka_v"] - py_ng_grid) / py_ng_grid) < 1.0e-4
+    assert np.max(np.abs(sp_iv["vka_v"] - py_sp_grid) / py_sp_grid) < 1.0e-4
+
+    # Direct exact DC operating point at I_K = 8 uA via temp sweep at T0
+    ng_t = simulate_shunt_temp_ngspice(cfg_low_ik, tmp_path / "ng_low")
+    sp_t = simulate_shunt_temp_spectre(cfg_low_ik, tmp_path / "sp_low")
+    assert ng_t["vka_at_t0_v"] == pytest.approx(py_vka_8ua, rel=1.0e-4)
+    assert sp_t["vka_at_t0_v"] == pytest.approx(py_vka_8ua, rel=1.0e-4)
+
+    # Also verify small-signal Z_KA at 8 uA includes g_ref conductance
+    py_z = simulate_shunt_zout(cfg_low_ik)
+    ng_z = simulate_shunt_zout_ngspice(cfg_low_ik, tmp_path / "ng_low")
+    sp_z = simulate_shunt_zout_spectre(cfg_low_ik, tmp_path / "sp_low")
+    assert ng_z["z_ka_100hz_ohm"] == pytest.approx(py_z["z_ka_100hz_ohm"], rel=1.0e-3)
+    assert sp_z["z_ka_100hz_ohm"] == pytest.approx(py_z["z_ka_100hz_ohm"], rel=1.0e-3)
+
+    # R1 #17: disabled noise returns native simulator <= 1e-18 without Python masking
+    ng_noi = simulate_shunt_noise_ngspice(cfg_low_ik, tmp_path / "ng_low")
+    sp_noi = simulate_shunt_noise_spectre(cfg_low_ik, tmp_path / "sp_low")
+    assert float(np.max(ng_noi["en_v_per_sqrt_hz"])) <= 1.0e-18
+    assert float(np.max(sp_noi["en_v_per_sqrt_hz"])) <= 1.0e-18
+    assert list(tmp_path.rglob("*ahdlSimDB*")) == []

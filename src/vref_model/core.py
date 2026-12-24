@@ -154,16 +154,20 @@ def line_transfer(
 ) -> NDArray[np.complex128]:
     """Return supply-to-output small-signal transfer ``H_line(s)`` (V/V).
 
-    When ``line_psrr_split_hz <= 0``, returns ``k_psrr * H_psrr(s)``.
-    When ``line_psrr_split_hz > 0``, decouples DC line regulation
-    ``k_dc = line_reg_v_per_v`` from AC PSRR ``k_psrr = 10^(-psrr_dc_db/20)``
-    via a 1st-order thermal-DC low-pass split:
+    When ``line_psrr_split_hz <= 0``, returns
+    ``(k_dc - k_psrr) + k_psrr * H_psrr(s)``, matching Verilog-A DC line
+    regulation ``k_dc = line_reg_v_per_v`` plus AC-only PSRR shaping
+    ``k_psrr * (H_psrr(s) - 1)``.
+    When ``line_psrr_split_hz > 0``, decouples DC line regulation ``k_dc``
+    from AC PSRR ``k_psrr = 10^(-psrr_dc_db/20)`` via a 1st-order
+    thermal-DC low-pass split:
     ``(k_dc - k_psrr) / (1 + s/w_split) + k_psrr * H_psrr(s)``.
     """
     omega = 2.0 * np.pi * frequency_hz.astype(np.float64)
     wp = 2.0 * np.pi * max(cfg.line_pole_hz, 1.0e-30)
     s = 1j * omega
-    k_psrr = cfg.psrr_linear if cfg.psrr_dc_db > 0.0 else cfg.line_reg_v_per_v
+    k_dc = cfg.line_reg_v_per_v
+    k_psrr = cfg.psrr_linear if cfg.psrr_dc_db > 0.0 else k_dc
     if cfg.psrr_zero_hz > 0.0:
         wz = 2.0 * np.pi * cfg.psrr_zero_hz
         order = max(1, min(int(cfg.psrr_order), 3))
@@ -172,11 +176,25 @@ def line_transfer(
         h_psrr = 1.0 / (1.0 + s / wp)
     if cfg.line_psrr_split_hz > 0.0:
         w_split = 2.0 * np.pi * cfg.line_psrr_split_hz
-        k_dc = cfg.line_reg_v_per_v
         h = (k_dc - k_psrr) / (1.0 + s / w_split) + k_psrr * h_psrr
     else:
-        h = k_psrr * h_psrr
+        h = (k_dc - k_psrr) + k_psrr * h_psrr
     return h.astype(np.complex128)
+
+
+def z_out_dc_and_ac_base(cfg: VrefConfig) -> tuple[float, float]:
+    """Return ``(r_dc0, r_ac_base)`` for the unified output impedance law.
+
+    - ``r_dc0`` is the small-signal DC incremental output resistance at ``I_load = 0``.
+    - ``r_ac_base`` is the resistance scaled by the AC shaping transfer ``H_z(s) - 1``.
+    """
+    r_dc0 = (
+        0.5 * (cfg.load_reg_v_per_a + cfg.load_reg_sink_v_per_a)
+        if cfg.load_reg_sink_v_per_a >= 0.0
+        else cfg.load_reg_v_per_a
+    )
+    r_ac_base = cfg.r_out_ohm if cfg.r_out_ohm > 0.0 else r_dc0
+    return float(r_dc0), float(r_ac_base)
 
 
 def z_out_transfer(
@@ -185,23 +203,23 @@ def z_out_transfer(
 ) -> NDArray[np.complex128]:
     """Return internal output impedance transfer ``Z_out(s)`` (Ω).
 
-    When ``z_out_zero_hz <= 0``, returns ``R_OUT / (1 + s/wp_load)``.
-    When ``z_out_zero_hz > 0``, returns
-    ``R_OUT * (1 + s/wz_out) / (1 + s/wp_load)``.
+    Uses the exact unified port impedance law matching Verilog-A and ngspice:
+    ``Z_out(s) = r_dc0 + r_ac_base * (H_z(s) - 1)``, where
+    ``H_z(s) = (1 + s/wz_out) / (1 + s/wp_load)`` when ``z_out_zero_hz > 0``
+    else ``1 / (1 + s/wp_load)``.
     """
     omega = 2.0 * np.pi * frequency_hz.astype(np.float64)
-    wp = 2.0 * np.pi * max(cfg.load_pole_hz, 1.0e-30)
     s = 1j * omega
-    r_out = (
-        0.5 * (cfg.load_reg_v_per_a + cfg.load_reg_sink_v_per_a)
-        if cfg.load_reg_sink_v_per_a >= 0.0
-        else cfg.effective_r_out_ohm()
-    )
+    r_dc0, r_ac_base = z_out_dc_and_ac_base(cfg)
+    if r_ac_base <= 0.0 or cfg.load_pole_hz <= 0.0:
+        return np.full_like(s, r_dc0, dtype=np.complex128)
+    wp = 2.0 * np.pi * max(cfg.load_pole_hz, 1.0e-30)
     if cfg.z_out_zero_hz > 0.0:
         wz = 2.0 * np.pi * cfg.z_out_zero_hz
-        z = r_out * (1.0 + s / wz) / (1.0 + s / wp)
+        h_z = (1.0 + s / wz) / (1.0 + s / wp)
     else:
-        z = r_out / (1.0 + s / wp)
+        h_z = 1.0 / (1.0 + s / wp)
+    z = r_dc0 + r_ac_base * (h_z - 1.0)
     return z.astype(np.complex128)
 
 

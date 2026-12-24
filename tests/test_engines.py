@@ -300,3 +300,65 @@ def test_spectre_all_7_benches_parity_and_cleanup(
 
     # Verify all *ahdlSimDB* caches were cleaned up automatically
     assert list(tmp_path.rglob("*ahdlSimDB*")) == []
+
+
+@pytest.mark.skipif(
+    not (_has_ngspice() and _has_spectre()),
+    reason="Both ngspice and Cadence Spectre are required",
+)
+def test_r1_unsplit_psrr_dynamic_en_startup_and_disabled_noise_3engine(
+    tmp_path: Path,
+) -> None:
+    """R1 #5, #8, #17: unsplit PSRR (< 0.1%), dynamic-EN startup, and native disabled noise."""
+    # R1 #5: unsplit PSRR with line_psrr_split_hz=0.0 and line_reg_v_per_v != psrr_linear
+    cfg_psrr = VrefConfig(
+        v_nom_v=2.5,
+        vdd_nom_v=5.0,
+        line_reg_v_per_v=5.0e-4,
+        psrr_dc_db=80.0,
+        line_pole_hz=100.0,
+        psrr_zero_hz=1.0e3,
+        psrr_order=1,
+        line_psrr_split_hz=0.0,
+    )
+    py_psrr = simulate_psrr(cfg_psrr)
+    ng_psrr = simulate_psrr_ngspice(cfg_psrr, tmp_path / "psrr_ng")
+    sp_psrr = simulate_psrr_spectre(cfg_psrr, tmp_path / "psrr_sp")
+    assert ng_psrr["psrr_dc_db"] == pytest.approx(py_psrr["psrr_dc_db"], rel=1.0e-3)
+    assert sp_psrr["psrr_dc_db"] == pytest.approx(py_psrr["psrr_dc_db"], rel=1.0e-3)
+    assert ng_psrr["psrr_1khz_db"] == pytest.approx(py_psrr["psrr_1khz_db"], rel=1.0e-3)
+    assert sp_psrr["psrr_1khz_db"] == pytest.approx(py_psrr["psrr_1khz_db"], rel=1.0e-3)
+    assert np.allclose(ng_psrr["psrr_db"], py_psrr["psrr_db"], rtol=1.0e-3)
+    sp_psrr_interp = np.interp(
+        np.log10(py_psrr["frequency_hz"]),
+        np.log10(sp_psrr["frequency_hz"]),
+        sp_psrr["psrr_db"],
+    )
+    assert np.allclose(sp_psrr_interp, py_psrr["psrr_db"], rtol=1.0e-3)
+
+    # R1 #8: startup bench with enable_dynamic_en=True starts at V_INIT_V and ramps identically
+    cfg_dyn_en = VrefConfig(
+        v_nom_v=2.5,
+        vdd_nom_v=5.0,
+        tau_start_s=50.0e-6,
+        tau_shdn_s=20.0e-6,
+        v_en_th_v=0.5,
+        v_init_v=0.1,
+        enable_dynamic_en=True,
+        noise=VrefNoiseConfig(enable_noise=False),
+    )
+    py_st = simulate_startup(cfg_dyn_en)
+    ng_st = simulate_startup_ngspice(cfg_dyn_en, tmp_path / "st_ng")
+    sp_st = simulate_startup_spectre(cfg_dyn_en, tmp_path / "st_sp")
+    assert sp_st["vout_v"][0] == pytest.approx(cfg_dyn_en.v_init_v, abs=1.0e-3)
+    assert ng_st["vout_v"][0] == pytest.approx(cfg_dyn_en.v_init_v, abs=1.0e-3)
+    assert ng_st["t_settle_s"] == pytest.approx(py_st["t_settle_s"], rel=0.02)
+    assert sp_st["t_settle_s"] == pytest.approx(py_st["t_settle_s"], rel=0.02)
+    assert sp_st["vout_final_v"] == pytest.approx(py_st["vout_final_v"], rel=1.0e-3)
+
+    # R1 #17: disabled noise returns native simulator <= 1e-18 without Python masking
+    ng_noi = simulate_noise_ngspice(cfg_dyn_en, tmp_path / "noi_ng")
+    sp_noi = simulate_noise_spectre(cfg_dyn_en, tmp_path / "noi_sp")
+    assert float(np.max(ng_noi["en_v_per_sqrt_hz"])) <= 1.0e-18
+    assert float(np.max(sp_noi["en_v_per_sqrt_hz"])) <= 1.0e-18
+    assert list(tmp_path.rglob("*ahdlSimDB*")) == []

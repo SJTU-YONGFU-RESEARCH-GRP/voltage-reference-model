@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from vref_model.config import VrefConfig
-from vref_model.core import dc_vout
+from vref_model.core import dc_vout, z_out_dc_and_ac_base
 from vref_model.plot_style import FIGSIZE, LINE_COLORS, LINEWIDTH_MAIN, apply_rcparams, apply_style
 
 
@@ -153,14 +153,15 @@ def build_load_step_result(
 
 
 def _has_nonlinear_load(cfg: VrefConfig) -> bool:
-    """Return True when DC load regulation departs from linear ``r_out_ohm * iload``."""
+    """Return True when DC load droop departs from linear ``r_dc0 * iload``."""
     return (
-        abs(cfg.load_reg_v_per_a - cfg.effective_r_out_ohm()) > 1.0e-12
-        or cfg.load_reg_sink_v_per_a >= 0.0
+        cfg.load_reg_sink_v_per_a >= 0.0
         or cfg.load_reg2_v_per_a2 != 0.0
         or bool(cfg.load_reg_poly_v)
         or cfg.isc_src_a > 0.0
         or cfg.isc_sink_a > 0.0
+        or cfg.v_dropout_smooth_v > 0.0
+        or cfg.vdd_nom_v < cfg.vdd_min_v
     )
 
 
@@ -191,35 +192,38 @@ def simulate_load_step(
     )
 
     v_0 = dc_vout(cfg, iload_a=0.0)
-    r_out = cfg.effective_r_out_ohm()
+    r_dc0, r_ac_base = z_out_dc_and_ac_base(cfg)
     wp = 2.0 * math.pi * max(cfg.load_pole_hz, 1.0)
-    if cfg.z_out_zero_hz > 0.0:
-        wz = 2.0 * math.pi * cfg.z_out_zero_hz
-        k_z = (wp / wz) - 1.0
-        r_inf = r_out * (wp / wz)
+    if r_ac_base > 0.0 and cfg.load_pole_hz > 0.0:
+        if cfg.z_out_zero_hz > 0.0:
+            wz = 2.0 * math.pi * cfg.z_out_zero_hz
+            k_z = (wp / wz) - 1.0
+        else:
+            k_z = -1.0
     else:
-        k_z = -1.0
-        r_inf = 0.0
+        k_z = 0.0
 
     use_nl = _has_nonlinear_load(cfg)
 
-    def v_nl(i_val: float) -> float:
+    def g_dc(i_val: float) -> float:
         if not use_nl:
-            return 0.0
-        return (v_0 - dc_vout(cfg, iload_a=i_val)) - r_out * i_val
+            return r_dc0 * i_val
+        return v_0 - dc_vout(cfg, iload_a=i_val)
 
     vout = np.empty(n_pts, dtype=np.float64)
+    vout[0] = v_0
 
     if c_load <= 0.0:
         x_state = 0.0
-        vout[0] = v_0
         for idx in range(n_pts - 1):
             dt = float(time_s[idx + 1] - time_s[idx])
             i0 = float(i_ext[idx])
             i1 = float(i_ext[idx + 1])
             half_w = 0.5 * dt * wp
-            x_state = ((1.0 - half_w) * x_state + half_w * r_out * (i0 + i1)) / (1.0 + half_w)
-            vout[idx + 1] = v_0 - v_nl(i1) - r_inf * i1 + k_z * x_state
+            x_state = (
+                (1.0 - half_w) * x_state + half_w * r_ac_base * (i0 + i1)
+            ) / (1.0 + half_w)
+            vout[idx + 1] = v_0 - g_dc(i1) - k_z * (r_ac_base * i1 - x_state)
         return build_load_step_result(
             cfg,
             time_s,
@@ -231,109 +235,116 @@ def simulate_load_step(
             source="python",
         )
 
-    r_sum = r_inf + r_esr
-    if r_sum <= 1.0e-12:
-        # Pure capacitive Z_out_int + lossless C_LOAD: 1st-order RC with C_tot = C_LOAD + C_int
-        c_tot = c_load + 1.0 / max(wp * r_out, 1.0e-30)
-        x_state = 0.0
-        vout[0] = v_0
-        for idx in range(n_pts - 1):
-            dt = float(time_s[idx + 1] - time_s[idx])
-            i0 = float(i_ext[idx])
-            i1 = float(i_ext[idx + 1])
-            a_c = 0.5 * dt / (c_tot * r_out)
-            x_state = ((1.0 - a_c) * x_state + (0.5 * dt / c_tot) * (i0 + i1)) / (1.0 + a_c)
-            vout[idx + 1] = v_0 - x_state
-        return build_load_step_result(
-            cfg,
-            time_s,
-            vout,
-            iload_a=i_ext,
-            i_step_a=i_step,
-            c_load_f=c_load,
-            r_esr_ohm=r_esr,
-            source="python",
-        )
-
-    # General 2-state system y = [u_c, X]^T with trapezoidal rule
-    a_mat = np.array(
-        [
-            [-1.0 / (c_load * r_sum), -k_z / (c_load * r_sum)],
-            [wp * r_out / r_sum, -wp * (r_out + r_esr) / r_sum],
-        ],
-        dtype=np.float64,
-    )
-    b_vec = np.array(
-        [
-            r_inf / (c_load * r_sum),
-            wp * r_out * r_esr / r_sum,
-        ],
-        dtype=np.float64,
-    )
-    eye2 = np.eye(2, dtype=np.float64)
-
-    def _solve_ic(u_c_val: float, x_val: float, i_ext_val: float) -> float:
-        i_c = (u_c_val + k_z * x_val - r_inf * i_ext_val) / r_sum
+    # Exact implicit trapezoidal companion-model solver for all C_LOAD > 0
+    # (including lossless R_ESR = 0 and Z_OUT_ZERO_HZ = 0, with full nonlinear DC droop & ISC clamp)
+    def _solve_idev(
+        i_guess: float,
+        r_eff_step: float,
+        rhs: float,
+        i_scale: float,
+    ) -> float:
         if not use_nl:
-            return i_c
-        for _ in range(4):
-            i_v = i_ext_val + i_c
-            v_n = v_nl(i_v)
-            dv = (v_nl(i_v + 1.0e-7) - v_n) / 1.0e-7
-            f_val = r_sum * i_c + v_n - (u_c_val + k_z * x_val - r_inf * i_ext_val)
-            df_val = r_sum + dv
-            if abs(df_val) < 1.0e-12:
-                break
-            step = f_val / df_val
-            i_c -= step
-            if abs(step) < 1.0e-12:
-                break
-        return i_c
+            denom = r_dc0 + r_eff_step
+            return rhs / denom if abs(denom) > 1.0e-30 else i_guess
 
-    y = np.zeros(2, dtype=np.float64)
-    vout[0] = v_0
-    dt_prev = -1.0
-    lhs_inv = eye2
-    rhs_mat = eye2
+        def f_eval(i_val: float) -> float:
+            return g_dc(i_val) + r_eff_step * i_val - rhs
+
+        # Fast damped Newton first, with bracketed hybrid fallback for sharp ISC corners
+        i_cur = i_guess
+        f_cur = f_eval(i_cur)
+        if abs(f_cur) <= 1.0e-13:
+            return i_cur
+
+        # Establish a monotone bracket [lo, hi] around i_cur if possible
+        span = max(1.0e-4, 0.1 * i_scale)
+        lo = i_cur
+        hi = i_cur
+        f_lo = f_cur
+        f_hi = f_cur
+        if f_cur < 0.0:
+            for _ in range(30):
+                hi = lo + span
+                f_hi = f_eval(hi)
+                if f_hi >= 0.0:
+                    break
+                lo = hi
+                f_lo = f_hi
+                span *= 2.0
+        else:
+            for _ in range(30):
+                lo = hi - span
+                f_lo = f_eval(lo)
+                if f_lo <= 0.0:
+                    break
+                hi = lo
+                f_hi = f_lo
+                span *= 2.0
+
+        bracketed = f_lo <= 0.0 <= f_hi
+        if bracketed:
+            i_cur = 0.5 * (lo + hi)
+            for _ in range(60):
+                f_cur = f_eval(i_cur)
+                if abs(f_cur) <= 1.0e-13 or (hi - lo) <= 1.0e-13 * max(1.0, abs(i_cur)):
+                    return i_cur
+                if f_cur < 0.0:
+                    lo = i_cur
+                else:
+                    hi = i_cur
+                di = max(1.0e-9, 1.0e-6 * max(abs(i_cur), i_scale))
+                df = (f_eval(i_cur + di) - f_eval(i_cur - di)) / (2.0 * di)
+                if df > 1.0e-15:
+                    cand = i_cur - f_cur / df
+                    if lo < cand < hi:
+                        i_cur = cand
+                        continue
+                i_cur = 0.5 * (lo + hi)
+            return i_cur
+
+        # Non-bracketed fallback (e.g. non-monotone negative HF slope)
+        for _ in range(25):
+            di = max(1.0e-9, 1.0e-6 * max(abs(i_cur), i_scale))
+            df = (f_eval(i_cur + di) - f_eval(i_cur - di)) / (2.0 * di)
+            if abs(df) <= 1.0e-15:
+                break
+            step = f_cur / df
+            i_cur -= step
+            f_cur = f_eval(i_cur)
+            if abs(step) <= 1.0e-13 or abs(f_cur) <= 1.0e-13:
+                break
+        return i_cur
+
+    u_c = 0.0
+    i_c = 0.0
+    x_state = 0.0
+    i_dev = 0.0
+    i_scale = max(abs(i_step), 1.0e-3)
 
     for idx in range(n_pts - 1):
         dt = float(time_s[idx + 1] - time_s[idx])
-        i0 = float(i_ext[idx])
         i1 = float(i_ext[idx + 1])
-        if not use_nl:
-            if abs(dt - dt_prev) > 1.0e-18:
-                lhs_inv = np.linalg.inv(eye2 - 0.5 * dt * a_mat)
-                rhs_mat = eye2 + 0.5 * dt * a_mat
-                dt_prev = dt
-            y = lhs_inv @ (rhs_mat @ y + 0.5 * dt * b_vec * (i0 + i1))
-        else:
-            # Predictor-corrector trapezoidal step with nonlinear DC load droop
-            i_c0 = _solve_ic(float(y[0]), float(y[1]), i0)
-            f0 = np.array(
-                [-i_c0 / c_load, wp * (r_out * (i0 + i_c0) - float(y[1]))],
-                dtype=np.float64,
-            )
-            if abs(dt - dt_prev) > 1.0e-18:
-                lhs_inv = np.linalg.inv(eye2 - 0.5 * dt * a_mat)
-                rhs_mat = eye2 + 0.5 * dt * a_mat
-                dt_prev = dt
-            y_pred = lhs_inv @ (rhs_mat @ y + 0.5 * dt * b_vec * (i0 + i1))
-            for _ in range(3):
-                i_c1 = _solve_ic(float(y_pred[0]), float(y_pred[1]), i1)
-                f1 = np.array(
-                    [-i_c1 / c_load, wp * (r_out * (i1 + i_c1) - float(y_pred[1]))],
-                    dtype=np.float64,
-                )
-                y_new = y + 0.5 * dt * (f0 + f1)
-                if np.max(np.abs(y_new - y_pred)) < 1.0e-12:
-                    y_pred = y_new
-                    break
-                y_pred = y_new
-            y = y_pred
+        r_c = 0.5 * dt / c_load
+        h = 0.5 * dt * wp
+        a_x = (h / (1.0 + h)) * r_ac_base
 
-        i_c_next = _solve_ic(float(y[0]), float(y[1]), i1)
-        u_out = float(y[0]) - r_esr * i_c_next
-        vout[idx + 1] = v_0 - u_out
+        u_c_hist = u_c - r_c * i_c
+        x_hist = ((1.0 - h) * x_state + h * r_ac_base * i_dev) / (1.0 + h)
+
+        r_eff_step = r_c + r_esr + (k_z * r_ac_base) / (1.0 + h)
+        rhs = u_c_hist + (r_c + r_esr) * i1 + k_z * x_hist
+
+        i_dev_next = _solve_idev(i_dev, r_eff_step, rhs, i_scale)
+        i_c_next = i_dev_next - i1
+        u_c_next = u_c_hist - r_c * i_c_next
+        x_next = x_hist + a_x * i_dev_next
+        u_out_next = u_c_next - r_esr * i_c_next
+
+        u_c = u_c_next
+        i_c = i_c_next
+        x_state = x_next
+        i_dev = i_dev_next
+        vout[idx + 1] = v_0 - u_out_next
 
     return build_load_step_result(
         cfg,
