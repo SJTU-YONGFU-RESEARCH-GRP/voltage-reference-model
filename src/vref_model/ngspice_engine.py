@@ -28,7 +28,12 @@ from vref_model.nonlinearity import (
     temp_poly_spice_params,
     temp_spice_expression,
 )
-from vref_model.psrr import PsrrSimulationResult, build_psrr_result, psrr_db_from_transfer
+from vref_model.psrr import (
+    PsrrSimulationResult,
+    build_psrr_result,
+    psrr_db_from_scalar,
+    psrr_db_from_transfer,
+)
 from vref_model.startup import StartupResult, build_startup_result
 from vref_model.temp import TempSweepResult, build_temp_sweep_result
 from vref_model.zout import ZoutResult, build_zout_result
@@ -230,8 +235,9 @@ def render_psrr_netlist(
     cfg: VrefConfig,
     *,
     wrdata_name: str = "psrr.wrdata",
+    dc_wrdata_name: str = "psrr_dc.wrdata",
 ) -> str:
-    """Render a native ngspice AC PSRR deck with biproper cascade and optional DC/AC split."""
+    """Render a native ngspice AC PSRR deck with biproper cascade and native DC transfer."""
     wp = 2.0 * math.pi * max(cfg.line_pole_hz, 1.0e-30)
     c_p = 1.0 / wp
     k_psrr = cfg.psrr_linear if cfg.psrr_dc_db > 0.0 else cfg.line_reg_v_per_v
@@ -298,6 +304,8 @@ Rload vout 0 1e12 noisy=0
   set numdgt=12
   set wr_singlescale
   wrdata {wrdata_name} v(vout)
+  tf v(vout) Vdd
+  wrdata {dc_wrdata_name} transfer_function
   quit
 .endc
 .end
@@ -398,28 +406,46 @@ def render_startup_netlist(
     *,
     wrdata_name: str = "startup.wrdata",
 ) -> str:
-    """Render a native ngspice ``.tran`` startup deck with ``en``-driven RC ramp."""
+    """Render a native ngspice ``.tran`` startup deck matching Python and Verilog-A."""
     t_stop = cfg.sweep.startup_duration_s
     t_step = t_stop / max(cfg.sweep.startup_points - 1, 1)
     temp_terms = temp_spice_expression("temper-T0", cfg)
     line_terms = line_spice_expression("V(vdd)-VDD_NOM", cfg)
     vout_core = f"V_NOM + V_DRIFT + {temp_terms} {line_terms}"
-    alpha_expr = "min(1.0, max(0.0, V(n_start)))"
+    if cfg.enable_dynamic_en:
+        en_st_expr = (
+            "(V(n_en_st) - V(n_enact))*1e-9 / "
+            "(V(n_enact)*TAU_START + (1.0 - V(n_enact))*TAU_SHDN)"
+        )
+        alpha_expr = "min(1.0, max(0.0, V(n_en_st)))"
+        en_block = (
+            f"Ven en 0 pwl(0 0 1e-12 {_fmt(cfg.vdd_nom_v)})\n"
+            "Ben_act n_enact 0 V={ 0.5*(1.0 + tanh((V(en) - V_EN_TH)/0.02)) }\n"
+            "Cen_st n_en_st 0 1e-9\n"
+            f"Ben_st n_en_st 0 I={{ {en_st_expr} }}"
+        )
+        tran_cmd = f"tran {_fmt(t_step)} {_fmt(t_stop)} 0 {_fmt(t_step)}"
+    else:
+        alpha_expr = "min(1.0, max(0.0, V(n_start)))"
+        en_block = (
+            f"Ven en 0 dc {_fmt(cfg.vdd_nom_v)}\n"
+            "Ben n_en 0 V={ (V(en) > V_EN_TH) ? 1.0 : 0.0 }\n"
+            "Rstart n_en n_start 1.0 noisy=0\n"
+            "Cstart n_start 0 {TAU_START} ic=0"
+        )
+        tran_cmd = f"tran {_fmt(t_step)} {_fmt(t_stop)} uic"
     return f"""* configurable_vref ngspice native enable-step startup transient
 {_dc_param_block(cfg)}
 Vdd vdd 0 dc {_fmt(cfg.vdd_nom_v)}
-Ven en 0 dc {_fmt(cfg.vdd_nom_v)}
 Bvdc n_vdc 0 V={{ {vout_core} }}
 Bvlim n_vlim 0 V={{ {_vlim_expr(cfg, "V(n_vdc)")} }}
-Ben n_en 0 V={{ (V(en) > 0.5) ? 1.0 : 0.0 }}
-Rstart n_en n_start 1.0 noisy=0
-Cstart n_start 0 {{TAU_START}} ic=0
+{en_block}
 Bvout vout 0 V={{ V(n_vlim)*{alpha_expr} + V_INIT*(1.0 - {alpha_expr}) }}
 Rload vout 0 1e12 noisy=0
 .options reltol=1e-7 abstol=1e-15 vntol=1e-9
 .temp {_fmt(cfg.t0_c)}
 .control
-  tran {_fmt(t_step)} {_fmt(t_stop)} uic
+  {tran_cmd}
   set numdgt=12
   set wr_singlescale
   wrdata {wrdata_name} v(vout)
@@ -742,15 +768,31 @@ def simulate_dropout_ngspice(cfg: VrefConfig, output_dir: Path) -> DropoutResult
 
 
 def simulate_psrr_ngspice(cfg: VrefConfig, output_dir: Path) -> PsrrSimulationResult:
-    """Run native ngspice AC PSRR sweep and parse ``psrr.wrdata``."""
+    """Run native ngspice AC PSRR + DC transfer sweep and parse wrdata outputs."""
     work_dir = output_dir / "logs" / "ngspice"
     wrdata_name = "psrr.wrdata"
-    netlist = render_psrr_netlist(cfg, wrdata_name=wrdata_name)
+    dc_wrdata_name = "psrr_dc.wrdata"
+    dc_path = work_dir / dc_wrdata_name
+    if dc_path.exists():
+        dc_path.unlink()
+    netlist = render_psrr_netlist(
+        cfg, wrdata_name=wrdata_name, dc_wrdata_name=dc_wrdata_name
+    )
     wrdata_path, _ = run_ngspice_netlist(
         netlist, work_dir=work_dir, stem="psrr", wrdata_name=wrdata_name
     )
     freq_hz, vout_ac = read_ngspice_wrdata_complex(wrdata_path)
-    return build_psrr_result(cfg, freq_hz, psrr_db_from_transfer(vout_ac), source="ngspice")
+    dc_db: float | None = None
+    if dc_path.is_file():
+        _, dc_vals = read_ngspice_wrdata_real(dc_path)
+        dc_db = psrr_db_from_scalar(float(dc_vals[-1]))
+    return build_psrr_result(
+        cfg,
+        freq_hz,
+        psrr_db_from_transfer(vout_ac),
+        psrr_dc_db=dc_db,
+        source="ngspice",
+    )
 
 
 def simulate_noise_ngspice(cfg: VrefConfig, output_dir: Path) -> NoiseSimulationResult:

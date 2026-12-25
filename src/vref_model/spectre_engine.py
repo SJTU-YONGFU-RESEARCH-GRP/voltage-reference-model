@@ -25,7 +25,12 @@ from vref_model.nonlinearity import (
     VERILOGA_MAX_LOAD_ORDER,
     VERILOGA_MAX_TEMP_ORDER,
 )
-from vref_model.psrr import PsrrSimulationResult, build_psrr_result, psrr_db_from_transfer
+from vref_model.psrr import (
+    PsrrSimulationResult,
+    build_psrr_result,
+    psrr_db_from_scalar,
+    psrr_db_from_transfer,
+)
 from vref_model.startup import StartupResult, build_startup_result
 from vref_model.temp import TempSweepResult, build_temp_sweep_result
 from vref_model.zout import ZoutResult, build_zout_result
@@ -393,6 +398,7 @@ def render_spectre_deck(
             + "saveOptions options save=selected\n"
             + f"ac1 ac start={_fmt(cfg.sweep.f_start_hz)} stop={_fmt(cfg.sweep.f_stop_hz)} "
             + f"dec={int(cfg.sweep.points_per_decade)}\n"
+            + "xf1 (vout 0) xf freq=0\n"
         )
 
     if bench == "noise":
@@ -616,13 +622,24 @@ def simulate_dropout_spectre(cfg: VrefConfig, output_dir: Path) -> DropoutResult
 
 
 def simulate_psrr_spectre(cfg: VrefConfig, output_dir: Path) -> PsrrSimulationResult:
-    """Run Spectre Verilog-A AC PSRR sweep and parse ``ac1.ac``."""
+    """Run Spectre Verilog-A AC PSRR + DC XF sweep and parse ``ac1.ac`` / ``xf1.xf``."""
     work_dir = output_dir / "logs" / "spectre"
     deck = render_spectre_deck(cfg, bench="psrr")
     raw_dir, _ = run_spectre_deck(deck, work_dir=work_dir, stem="psrr")
     psf = _resolve_psf_file(raw_dir, ("ac1.ac",))
     freq_hz, vout_ac = extract_psf_complex_trace(psf, sweep_key="freq", signal_key="vout")
-    return build_psrr_result(cfg, freq_hz, psrr_db_from_transfer(vout_ac), source="spectre")
+    dc_db: float | None = None
+    xf_psf = raw_dir / "xf1.xf"
+    if xf_psf.is_file():
+        _, vdd_xf = extract_psf_complex_trace(xf_psf, sweep_key="freq", signal_key="Vdd")
+        dc_db = psrr_db_from_scalar(complex(vdd_xf[0]))
+    return build_psrr_result(
+        cfg,
+        freq_hz,
+        psrr_db_from_transfer(vout_ac),
+        psrr_dc_db=dc_db,
+        source="spectre",
+    )
 
 
 def simulate_noise_spectre(cfg: VrefConfig, output_dir: Path) -> NoiseSimulationResult:

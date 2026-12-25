@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from vref_model.config import RailMode, VrefConfig, VrefNoiseConfig
 
@@ -206,13 +207,20 @@ def add_simulator_args(parser: argparse.ArgumentParser) -> None:
 
 
 def add_output_args(parser: argparse.ArgumentParser) -> None:
-    """Register output directory argument."""
+    """Register output directory argument (defaults per simulator at runtime)."""
     parser.add_argument(
         "--output-dir",
         type=str,
-        default="outputs/python",
-        help="Directory for CSV/SVG/JSON artifacts.",
+        default=None,
+        help="Directory for CSV/SVG/JSON artifacts (default: outputs/<simulator>).",
     )
+
+
+def resolve_output_dir(output_dir: str | Path | None, simulator: str) -> Path:
+    """Return explicit output directory or per-engine default ``outputs/<simulator>``."""
+    if output_dir is None or str(output_dir).strip() == "":
+        return Path("outputs") / simulator
+    return Path(output_dir)
 
 
 def build_vref_config(args: argparse.Namespace) -> VrefConfig:

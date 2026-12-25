@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 from pathlib import Path
 
@@ -98,9 +99,18 @@ def _load_xy(path: Path, y_col: int = 1) -> tuple[np.ndarray, np.ndarray] | None
     return np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     root = Path(__file__).resolve().parents[1]
-    out_cmp = root / "outputs" / "compare"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output-root",
+        type=Path,
+        default=root / "outputs",
+        help="Root directory with per-engine subfolders.",
+    )
+    args = parser.parse_args(argv)
+    output_root = args.output_root
+    out_cmp = output_root / "compare"
     out_cmp.mkdir(parents=True, exist_ok=True)
 
     plt.rcParams.update({
@@ -116,7 +126,7 @@ def main() -> None:
         fig, ax = plt.subplots(figsize=(11, 5.0))
         plotted = 0
         for idx, eng in enumerate(ENGINES):
-            xy = _load_xy(root / "outputs" / eng / csv_name, y_col=y_col)
+            xy = _load_xy(output_root / eng / csv_name, y_col=y_col)
             if xy is None:
                 continue
             x, y = xy

@@ -17,7 +17,10 @@
     "source": "ngspice"
   },
   "psrr": {
-    "psrr_dc_db": 80.00043427276863,
+    "psrr_dc_db": 80.0,
+    "psrr_f_start_hz": 1.0,
+    "psrr_f_start_db": 80.00043427276863,
+    "psrr_1hz_db": 80.00043427276863,
     "psrr_1khz_db": 100.04321373783253,
     "line_pole_hz": 100.0,
     "source": "ngspice"
@@ -30,9 +33,11 @@
     "source": "ngspice"
   },
   "startup": {
-    "t_settle_s": 0.00034316938279729825,
+    "t_settle_s": 0.0003453871796039283,
+    "converged": true,
     "overshoot_v": 0.0,
     "vout_final_v": 1.024977464952,
+    "vout_target_v": 1.025024,
     "source": "ngspice"
   },
   "dropout": {
@@ -66,6 +71,7 @@
   },
   "shunt_iv": {
     "vka_at_10ma_v": 2.4971458697182585,
+    "vka_at_bias_v": 2.4971458697182585,
     "vka_knee_v": 2.495040078394126,
     "z_ka_dc_ohm": 0.21879619392060706,
     "source": "ngspice"

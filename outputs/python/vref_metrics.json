@@ -17,7 +17,10 @@
     "source": "python"
   },
   "psrr": {
-    "psrr_dc_db": 80.00043427276863,
+    "psrr_dc_db": 80.0,
+    "psrr_f_start_hz": 1.0,
+    "psrr_f_start_db": 80.00043427276863,
+    "psrr_1hz_db": 80.00043427276863,
     "psrr_1khz_db": 100.04321373782643,
     "line_pole_hz": 100.0,
     "source": "python"
@@ -30,9 +33,11 @@
     "source": "python"
   },
   "startup": {
-    "t_settle_s": 0.000343169963443435,
+    "t_settle_s": 0.0003453878391029206,
+    "converged": true,
     "overshoot_v": 0.0,
     "vout_final_v": 1.024977463982395,
+    "vout_target_v": 1.025024,
     "source": "python"
   },
   "dropout": {
@@ -66,6 +71,7 @@
   },
   "shunt_iv": {
     "vka_at_10ma_v": 2.497145869741619,
+    "vka_at_bias_v": 2.497145869741619,
     "vka_knee_v": 2.495040078324837,
     "z_ka_dc_ohm": 0.2187962034585148,
     "source": "python"

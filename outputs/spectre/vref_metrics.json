@@ -17,7 +17,10 @@
     "source": "spectre"
   },
   "psrr": {
-    "psrr_dc_db": 80.00043427276863,
+    "psrr_dc_db": 80.0,
+    "psrr_f_start_hz": 1.0,
+    "psrr_f_start_db": 80.00043427276863,
+    "psrr_1hz_db": 80.00043427276863,
     "psrr_1khz_db": 100.04321373782643,
     "line_pole_hz": 100.0,
     "source": "spectre"
@@ -30,9 +33,11 @@
     "source": "spectre"
   },
   "startup": {
-    "t_settle_s": 0.0003431699634434145,
+    "t_settle_s": 0.00034538783910290435,
+    "converged": true,
     "overshoot_v": 0.0,
     "vout_final_v": 1.024977463982395,
+    "vout_target_v": 1.025024,
     "source": "spectre"
   },
   "dropout": {
@@ -66,6 +71,7 @@
   },
   "shunt_iv": {
     "vka_at_10ma_v": 2.4971473694290642,
+    "vka_at_bias_v": 2.4971473694290642,
     "vka_knee_v": 2.49504003629297,
     "z_ka_dc_ohm": 0.21879925247433124,
     "source": "spectre"

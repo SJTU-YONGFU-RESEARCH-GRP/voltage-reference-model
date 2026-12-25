@@ -413,6 +413,7 @@ def test_runtime_zero_replay_ngspice_uses_simulator_wrdata(
     shunt_cfg = ShuntVrefConfig(v_ref_v=2.495)
     sentinel_v = 7.654321
     sentinel_ac_re = 3.14159e-3
+    sentinel_dc_tf = 1.23456e-4
     sentinel_en = 4.321e-7
 
     def fake_run_ngspice(
@@ -432,6 +433,11 @@ def test_runtime_zero_replay_ngspice_uses_simulator_wrdata(
                 f"1.0 {sentinel_ac_re:.12g} 0.0\n1000.0 {sentinel_ac_re:.12g} 0.0\n",
                 encoding="utf-8",
             )
+            if stem == "psrr":
+                (work_dir / "psrr_dc.wrdata").write_text(
+                    f"0.0 {sentinel_dc_tf:.12g}\n",
+                    encoding="utf-8",
+                )
         elif stem in ("noise", "shunt_noise"):
             out.write_text(
                 f"1.0 {sentinel_en:.12g}\n1000.0 {sentinel_en:.12g}\n",
@@ -469,10 +475,11 @@ def test_runtime_zero_replay_ngspice_uses_simulator_wrdata(
     )
     assert simulate_load_reg_ngspice(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
     assert simulate_dropout_ngspice(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
-    expected_psrr = -20.0 * np.log10(sentinel_ac_re)
-    assert simulate_psrr_ngspice(cfg, tmp_path)["psrr_dc_db"] == pytest.approx(
-        expected_psrr, rel=1e-6
-    )
+    expected_psrr_1hz = -20.0 * np.log10(sentinel_ac_re)
+    expected_psrr_dc = -20.0 * np.log10(sentinel_dc_tf)
+    psrr_res = simulate_psrr_ngspice(cfg, tmp_path)
+    assert psrr_res["psrr_1hz_db"] == pytest.approx(expected_psrr_1hz, rel=1e-6)
+    assert psrr_res["psrr_dc_db"] == pytest.approx(expected_psrr_dc, rel=1e-6)
     assert simulate_noise_ngspice(cfg, tmp_path)["en_v_per_sqrt_hz"][0] == pytest.approx(
         sentinel_en
     )
@@ -503,6 +510,7 @@ def test_runtime_zero_replay_spectre_uses_simulator_psf(
     shunt_cfg = ShuntVrefConfig(v_ref_v=2.495)
     sentinel_v = 8.123456
     sentinel_ac_re = 2.71828e-3
+    sentinel_dc_tf = 9.87654e-5
     sentinel_en = 6.543e-7
 
     def fake_run_spectre(
@@ -556,6 +564,14 @@ def test_runtime_zero_replay_spectre_uses_simulator_psf(
                     ("vout", f"({sentinel_ac_re} 0.0)"),
                 ],
             )
+            if stem == "psrr":
+                _write_psf(
+                    raw_dir / "xf1.xf",
+                    [
+                        ("freq", "0.0"),
+                        ("Vdd", f"({sentinel_dc_tf} 0.0)"),
+                    ],
+                )
         elif stem in ("noise", "shunt_noise"):
             _write_psf(
                 raw_dir / "noise1.noise",
@@ -645,10 +661,11 @@ def test_runtime_zero_replay_spectre_uses_simulator_psf(
     )
     assert simulate_load_reg_spectre(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
     assert simulate_dropout_spectre(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
-    expected_psrr = -20.0 * np.log10(sentinel_ac_re)
-    assert simulate_psrr_spectre(cfg, tmp_path)["psrr_dc_db"] == pytest.approx(
-        expected_psrr, rel=1e-6
-    )
+    expected_psrr_1hz = -20.0 * np.log10(sentinel_ac_re)
+    expected_psrr_dc = -20.0 * np.log10(sentinel_dc_tf)
+    psrr_res = simulate_psrr_spectre(cfg, tmp_path)
+    assert psrr_res["psrr_1hz_db"] == pytest.approx(expected_psrr_1hz, rel=1e-6)
+    assert psrr_res["psrr_dc_db"] == pytest.approx(expected_psrr_dc, rel=1e-6)
     assert simulate_noise_spectre(cfg, tmp_path)["en_v_per_sqrt_hz"][0] == pytest.approx(
         sentinel_en
     )
@@ -695,9 +712,14 @@ def test_psrr_order3_60db_per_dec_3engine_parity(tmp_path: Path) -> None:
     p_100k = float(np.interp(np.log10(100.0e3), np.log10(py_p["frequency_hz"]), py_p["psrr_db"]))
     assert 50.0 < (p_10k - p_100k) < 61.0
 
-    # Full-band parity <= 0.1% across all 3 engines
+    # Full-band parity <= 0.1% across all 3 engines; DC (112.04 dB) separated from 1 Hz (140 dB)
+    expected_dc_db = -20.0 * np.log10(2.5e-6)
+    assert py_p["psrr_dc_db"] == pytest.approx(expected_dc_db, rel=1.0e-4)
+    assert py_p["psrr_1hz_db"] == pytest.approx(140.0, abs=0.05)
     assert ng_p["psrr_dc_db"] == pytest.approx(py_p["psrr_dc_db"], rel=1.0e-3)
     assert sp_p["psrr_dc_db"] == pytest.approx(py_p["psrr_dc_db"], rel=1.0e-3)
+    assert ng_p["psrr_1hz_db"] == pytest.approx(py_p["psrr_1hz_db"], rel=1.0e-3)
+    assert sp_p["psrr_1hz_db"] == pytest.approx(py_p["psrr_1hz_db"], rel=1.0e-3)
     assert ng_p["psrr_1khz_db"] == pytest.approx(py_p["psrr_1khz_db"], rel=1.0e-3)
     assert sp_p["psrr_1khz_db"] == pytest.approx(py_p["psrr_1khz_db"], rel=1.0e-3)
     assert np.allclose(ng_p["psrr_db"], py_p["psrr_db"], rtol=1.0e-3, atol=0.05)

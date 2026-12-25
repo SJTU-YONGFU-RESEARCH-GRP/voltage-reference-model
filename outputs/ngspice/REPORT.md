@@ -1,7 +1,7 @@
 # voltage-reference-model — ngspice
 
 - **Engine:** `ngspice`
-- **Generated:** 2026-12-25 11:38:36 UTC
+- **Generated:** 2026-12-25 14:28:03 UTC
 - **Output directory:** `ngspice/`
 
 ## Bench reports
@@ -101,8 +101,11 @@ Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../CO
 | Metric | Value |
 | --- | --- |
 | `line_pole_hz` | 100 |
+| `psrr_1hz_db` | 80.0004 |
 | `psrr_1khz_db` | 100.043 |
-| `psrr_dc_db` | 80.0004 |
+| `psrr_dc_db` | 80 |
+| `psrr_f_start_db` | 80.0004 |
+| `psrr_f_start_hz` | 1 |
 | `source` | ngspice |
 
 ### Noise
@@ -119,10 +122,12 @@ Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../CO
 
 | Metric | Value |
 | --- | --- |
+| `converged` | True |
 | `overshoot_v` | 0 |
 | `source` | ngspice |
-| `t_settle_s` | 0.000343169 |
+| `t_settle_s` | 0.000345387 |
 | `vout_final_v` | 1.02498 |
+| `vout_target_v` | 1.02502 |
 
 ### Dropout
 
@@ -171,6 +176,7 @@ Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../CO
 | --- | --- |
 | `source` | ngspice |
 | `vka_at_10ma_v` | 2.49715 |
+| `vka_at_bias_v` | 2.49715 |
 | `vka_knee_v` | 2.49504 |
 | `z_ka_dc_ohm` | 0.218796 |
 

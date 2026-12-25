@@ -17,6 +17,7 @@ from vref_model.plot_style import FIGSIZE, LINE_COLORS, LINEWIDTH_MAIN, apply_rc
 
 VERILOGA_SHUNT_MAX_TEMP_ORDER = 6
 _REF_GMIN_S = 1.0e-12
+_IK_10MA_A = 10.0e-3
 
 
 @dataclass(frozen=True)
@@ -423,6 +424,7 @@ class ShuntIvResult(TypedDict):
     ik_a: NDArray[np.float64]
     vka_v: NDArray[np.float64]
     vka_at_10ma_v: float
+    vka_at_bias_v: float
     vka_knee_v: float
     z_ka_dc_ohm: float
     source: str
@@ -466,6 +468,21 @@ def _interp_log_x(x: NDArray[np.float64], y: NDArray[np.float64], target_x: floa
     return float(np.interp(math.log10(max(target_x, 1.0e-30)), lx, y))
 
 
+def _interp_log_x_in_range(
+    x: NDArray[np.float64],
+    y: NDArray[np.float64],
+    target_x: float,
+) -> float:
+    """Interpolate ``y`` at ``target_x`` in ``log10(x)`` space, returning NaN if out of range."""
+    if len(x) == 0 or target_x <= 0.0:
+        return float("nan")
+    x_min = float(x[0])
+    x_max = float(x[-1])
+    if x_min <= 0.0 or target_x < x_min * (1.0 - 1.0e-12) or target_x > x_max * (1.0 + 1.0e-12):
+        return float("nan")
+    return _interp_log_x(x, y, target_x)
+
+
 def _estimate_flicker_corner(
     frequency_hz: NDArray[np.float64],
     en_v_per_sqrt_hz: NDArray[np.float64],
@@ -504,25 +521,35 @@ def build_shunt_iv_result(
     v_arr = v_arr[order]
 
     i_bias = cfg.sweep.ik_bias_a
-    vka_at_10ma = _interp_log_x(i_arr, v_arr, i_bias)
-    vka_knee = _interp_log_x(i_arr, v_arr, cfg.i_k_min_a)
+    vka_at_10ma = _interp_log_x_in_range(i_arr, v_arr, _IK_10MA_A)
+    vka_at_bias = _interp_log_x_in_range(i_arr, v_arr, i_bias)
+    vka_knee = _interp_log_x_in_range(i_arr, v_arr, cfg.i_k_min_a)
 
     # Extract DC dynamic impedance dV_KA / dI_K around nominal bias (0.5x..2.0x ik_bias)
-    mask = (i_arr >= 0.5 * i_bias) & (i_arr <= 2.0 * i_bias)
-    if int(np.count_nonzero(mask)) >= 2:
-        slope, _ = np.polyfit(i_arr[mask], v_arr[mask], 1)
-        z_ka_dc = float(slope)
+    in_bias_range = (
+        len(i_arr) >= 2
+        and i_bias >= float(i_arr[0]) * (1.0 - 1.0e-12)
+        and i_bias <= float(i_arr[-1]) * (1.0 + 1.0e-12)
+    )
+    if not in_bias_range:
+        z_ka_dc = float("nan")
     else:
-        idx = int(np.argmin(np.abs(i_arr - i_bias)))
-        lo = max(0, idx - 1)
-        hi = min(len(i_arr) - 1, idx + 1)
-        di = float(i_arr[hi] - i_arr[lo])
-        z_ka_dc = float((v_arr[hi] - v_arr[lo]) / di) if di > 0.0 else 0.0
+        mask = (i_arr >= 0.5 * i_bias) & (i_arr <= 2.0 * i_bias)
+        if int(np.count_nonzero(mask)) >= 2:
+            slope, _ = np.polyfit(i_arr[mask], v_arr[mask], 1)
+            z_ka_dc = float(slope)
+        else:
+            idx = int(np.argmin(np.abs(i_arr - i_bias)))
+            lo = max(0, idx - 1)
+            hi = min(len(i_arr) - 1, idx + 1)
+            di = float(i_arr[hi] - i_arr[lo])
+            z_ka_dc = float((v_arr[hi] - v_arr[lo]) / di) if di > 0.0 else float("nan")
 
     return ShuntIvResult(
         ik_a=i_arr,
         vka_v=v_arr,
         vka_at_10ma_v=vka_at_10ma,
+        vka_at_bias_v=vka_at_bias,
         vka_knee_v=vka_knee,
         z_ka_dc_ohm=z_ka_dc,
         source=source,
@@ -674,6 +701,7 @@ def shunt_iv_metrics(result: ShuntIvResult) -> dict[str, Any]:
     """Extract scalar cathode I-V metrics."""
     return {
         "vka_at_10ma_v": result["vka_at_10ma_v"],
+        "vka_at_bias_v": result["vka_at_bias_v"],
         "vka_knee_v": result["vka_knee_v"],
         "z_ka_dc_ohm": result["z_ka_dc_ohm"],
         "source": result["source"],
@@ -725,13 +753,14 @@ def plot_shunt_iv(result: ShuntIvResult, path: Path) -> Path:
         lw=LINEWIDTH_MAIN,
         label="Vka(Ik)",
     )
-    ax.axhline(
-        result["vka_at_10ma_v"],
-        color=LINE_COLORS["secondary"],
-        lw=2.0,
-        ls="--",
-        label=f"Vka@10mA = {result['vka_at_10ma_v']:.4f} V",
-    )
+    if math.isfinite(result["vka_at_10ma_v"]):
+        ax.axhline(
+            result["vka_at_10ma_v"],
+            color=LINE_COLORS["secondary"],
+            lw=2.0,
+            ls="--",
+            label=f"Vka@10mA = {result['vka_at_10ma_v']:.4f} V",
+        )
     ax.set_xlabel("Cathode Current Ik (mA)")
     ax.set_ylabel("Cathode Voltage Vka (V)")
     ax.set_title("Shunt Reference Cathode I-V Characteristic")

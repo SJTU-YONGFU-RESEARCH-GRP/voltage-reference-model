@@ -20,6 +20,7 @@ from vref_model.cli_helpers import (
     add_simulator_args,
     add_vref_args,
     build_vref_config,
+    resolve_output_dir,
 )
 from vref_model.io import write_csv
 from vref_model.load_step import plot_load_step, simulate_load_step
@@ -55,7 +56,7 @@ def main() -> int:
             load_step_r_esr_ohm=args.r_esr_ohm,
         ),
     )
-    output_dir = Path(args.output_dir)
+    output_dir = resolve_output_dir(args.output_dir, args.simulator)
     try:
         run_bench(
             cfg,

@@ -52,6 +52,9 @@ def psrr_metrics(result: PsrrSimulationResult) -> dict[str, Any]:
     """Extract PSRR metrics."""
     return {
         "psrr_dc_db": result["psrr_dc_db"],
+        "psrr_f_start_hz": result["psrr_f_start_hz"],
+        "psrr_f_start_db": result["psrr_f_start_db"],
+        "psrr_1hz_db": result["psrr_1hz_db"],
         "psrr_1khz_db": result["psrr_1khz_db"],
         "line_pole_hz": result["line_pole_hz"],
         "source": result["source"],
@@ -73,8 +76,10 @@ def startup_metrics(result: StartupResult) -> dict[str, Any]:
     """Extract startup metrics."""
     return {
         "t_settle_s": result["t_settle_s"],
+        "converged": result["converged"],
         "overshoot_v": result["overshoot_v"],
         "vout_final_v": result["vout_final_v"],
+        "vout_target_v": result["vout_target_v"],
         "source": result["source"],
     }
 

@@ -275,7 +275,7 @@ module configurable_vref(vout, vdd, vss, en);
             alpha = min(1.0, max(0.0, V(n_en_st, vss)));
         end else begin
             I(n_en_st, vss) <+ 1.0e-3 * (V(n_en_st, vss) - en_act);
-            if (V(en, vss) > 0.5) begin
+            if (V(en, vss) > V_EN_TH_V) begin
                 if (analysis("tran"))
                     alpha = 1.0 - exp(-$abstime / max(TAU_START_S, 1.0e-30));
                 else

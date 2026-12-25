@@ -1,6 +1,6 @@
 # Temperature Coefficient
 
-- **Generated:** 2026-12-25 11:38:12 UTC
+- **Generated:** 2026-12-25 14:27:39 UTC
 - **Engine:** ngspice
 
 ## Metrics

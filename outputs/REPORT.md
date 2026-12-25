@@ -1,6 +1,6 @@
 # voltage-reference-model — simulation report
 
-- **Generated:** 2026-12-25 11:41:04 UTC
+- **Generated:** 2026-12-25 14:30:48 UTC
 - **Output root:** `/projects/linminwei/datasheet-lab/models/voltage-reference-model/outputs`
 - **Reference engine:** `python`
 

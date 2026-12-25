@@ -13,7 +13,12 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from vref_model.bench_runner import merge_metrics_section
-from vref_model.cli_helpers import add_output_args, add_simulator_args, resolve_engine_label
+from vref_model.cli_helpers import (
+    add_output_args,
+    add_simulator_args,
+    resolve_engine_label,
+    resolve_output_dir,
+)
 from vref_model.io import write_csv
 from vref_model.ngspice_engine import NgspiceNotFoundError
 from vref_model.report import write_bench_report
@@ -123,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         r1_ohm=args.r1_ohm,
         r2_ohm=args.r2_ohm,
     )
-    output_dir = Path(args.output_dir)
+    output_dir = resolve_output_dir(args.output_dir, args.simulator)
     output_dir.mkdir(parents=True, exist_ok=True)
     try:
         if args.simulator == "python":
@@ -138,10 +143,16 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 1
 
+    if result.get("source") != args.simulator:
+        raise ValueError(
+            f"Bench 'shunt_iv' returned unexpected source '{result.get('source')}' "
+            f"for simulator '{args.simulator}'."
+        )
+
     write_csv(output_dir / "shunt_iv.csv", {"ik_a": result["ik_a"], "vka_v": result["vka_v"]})
     svg_path = plot_shunt_iv(result, output_dir / "shunt_iv.svg")
     metrics = shunt_iv_metrics(result)
-    merge_metrics_section(output_dir, "shunt_iv", metrics)
+    merge_metrics_section(output_dir, "shunt_iv", metrics, expected_source=args.simulator)
     write_bench_report(
         output_dir / "SHUNT_IV_REPORT.md",
         title="Shunt Cathode I-V Characterization",

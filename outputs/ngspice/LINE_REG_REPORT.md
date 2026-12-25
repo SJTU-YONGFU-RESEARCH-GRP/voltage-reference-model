@@ -1,6 +1,6 @@
 # Line Regulation
 
-- **Generated:** 2026-12-25 11:38:14 UTC
+- **Generated:** 2026-12-25 14:27:41 UTC
 - **Engine:** ngspice
 
 ## Metrics

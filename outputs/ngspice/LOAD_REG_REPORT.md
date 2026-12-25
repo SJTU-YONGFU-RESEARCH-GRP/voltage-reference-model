@@ -1,6 +1,6 @@
 # Load Regulation
 
-- **Generated:** 2026-12-25 11:38:15 UTC
+- **Generated:** 2026-12-25 14:27:43 UTC
 - **Engine:** ngspice
 
 ## Metrics

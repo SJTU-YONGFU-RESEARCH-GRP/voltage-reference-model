@@ -59,45 +59,58 @@ if [[ ! -x "${PYTHON}" ]]; then
     PYTHON="python3"
 fi
 
+RAN_ENGINES=()
+
+has_engine_binary() {
+    local engine="$1"
+    if [[ "${engine}" == "python" ]]; then
+        return 0
+    elif [[ "${engine}" == "ngspice" ]]; then
+        command -v ngspice >/dev/null 2>&1 || command -v ngspice-shared >/dev/null 2>&1
+        return $?
+    elif [[ "${engine}" == "spectre" ]]; then
+        command -v spectre >/dev/null 2>&1 \
+            || [[ -x /eda/cadence/SPECTRE241/tools/bin/spectre ]] \
+            || [[ -x /eda/cadence/SPECTRE231/tools/bin/spectre ]]
+        return $?
+    fi
+    return 1
+}
+
 run_engine() {
     local engine="$1"
     local out="${OUTPUT_ROOT}/${engine}"
 
     if [[ "${engine}" != "python" ]]; then
-        if [[ "${SKIP_MISSING}" -eq 1 ]]; then
-            if [[ "${engine}" == "ngspice" ]] && ! command -v ngspice >/dev/null 2>&1; then
-                echo "Skipping ngspice — not on PATH."
+        if ! has_engine_binary "${engine}"; then
+            if [[ "${SKIP_MISSING}" -eq 1 ]]; then
+                echo "Skipping ${engine} — binary not found."
                 return 0
-            fi
-            if [[ "${engine}" == "spectre" ]] && ! command -v spectre >/dev/null 2>&1 \
-                && [[ ! -x /eda/cadence/SPECTRE241/tools/bin/spectre ]]; then
-                echo "Skipping spectre — not on PATH."
-                return 0
+            else
+                echo "Error: ${engine} binary not found." >&2
+                return 1
             fi
         fi
     fi
 
     echo "=== Engine: ${engine} ==="
     for script in "${BENCH_SCRIPTS[@]}"; do
-        if ! "${PYTHON}" "scripts/${script}" --simulator "${engine}" --output-dir "${out}"; then
-            if [[ "${SKIP_MISSING}" -eq 1 ]]; then
-                echo "Warning: ${script} failed for ${engine}" >&2
-            else
-                return 1
-            fi
-        fi
+        "${PYTHON}" "scripts/${script}" --simulator "${engine}" --output-dir "${out}"
     done
     "${PYTHON}" scripts/write_engine_report.py --output-dir "${out}" --simulator "${engine}" --output-root "${OUTPUT_ROOT}"
+    RAN_ENGINES+=("${engine}")
 }
 
 for engine in python ngspice spectre; do
     run_engine "${engine}"
 done
 
-echo "=== Engine comparison ==="
-"${PYTHON}" scripts/compare_engines.py --output-root "${OUTPUT_ROOT}" --check-parity
+ENGINES_CSV="$(IFS=,; echo "${RAN_ENGINES[*]}")"
+
+echo "=== Engine comparison (${ENGINES_CSV}) ==="
+"${PYTHON}" scripts/compare_engines.py --output-root "${OUTPUT_ROOT}" --engines "${ENGINES_CSV}" --check-parity
 
 echo "=== Overlay plots ==="
-"${PYTHON}" scripts/plot_overlay.py
+"${PYTHON}" scripts/plot_overlay.py --output-root "${OUTPUT_ROOT}"
 
 echo "Done. See ${OUTPUT_ROOT}/REPORT.md and ${OUTPUT_ROOT}/COMPARE_REPORT.md"

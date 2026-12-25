@@ -1,6 +1,6 @@
 # Output Impedance
 
-- **Generated:** 2026-12-25 11:38:03 UTC
+- **Generated:** 2026-12-25 14:27:31 UTC
 - **Engine:** Python macromodel
 
 ## Metrics

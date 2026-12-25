@@ -20,6 +20,7 @@ from vref_model.cli_helpers import (
     add_simulator_args,
     add_vref_args,
     build_vref_config,
+    resolve_output_dir,
 )
 from vref_model.io import write_csv
 from vref_model.metrics import zout_metrics
@@ -47,7 +48,7 @@ def main() -> int:
         base_cfg,
         sweep=replace(base_cfg.sweep, c_load_f=args.c_load_f, r_esr_ohm=args.r_esr_ohm),
     )
-    output_dir = Path(args.output_dir)
+    output_dir = resolve_output_dir(args.output_dir, args.simulator)
     try:
         run_bench(
             cfg,

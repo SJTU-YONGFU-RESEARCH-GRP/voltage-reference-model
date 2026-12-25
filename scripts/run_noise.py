@@ -19,6 +19,7 @@ from vref_model.cli_helpers import (
     add_simulator_args,
     add_vref_args,
     build_vref_config,
+    resolve_output_dir,
 )
 from vref_model.io import write_csv
 from vref_model.metrics import noise_metrics
@@ -36,7 +37,7 @@ def main() -> int:
     add_output_args(parser)
     args = parser.parse_args()
     cfg = build_vref_config(args)
-    output_dir = Path(args.output_dir)
+    output_dir = resolve_output_dir(args.output_dir, args.simulator)
     try:
         run_bench(
             cfg,

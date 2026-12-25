@@ -1,6 +1,6 @@
 # Load-Step Transient
 
-- **Generated:** 2026-12-25 11:38:30 UTC
+- **Generated:** 2026-12-25 14:27:56 UTC
 - **Engine:** ngspice
 
 ## Metrics

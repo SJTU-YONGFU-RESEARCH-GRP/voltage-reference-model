@@ -1,6 +1,6 @@
 # Output Impedance
 
-- **Generated:** 2026-12-25 11:40:17 UTC
+- **Generated:** 2026-12-25 14:29:55 UTC
 - **Engine:** Cadence Spectre
 
 ## Metrics
