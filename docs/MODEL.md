@@ -34,8 +34,18 @@ V_{out} = \min(V_{out,dc},\; V_{dd} - V_{headroom})
 
 ### PSRR / line regulation (AC)
 
+When `psrr_zero_hz > 0`, a strictly biproper cascade of order `N = psrr_order` (`1..3`, up to `-60 dB/dec` roll-off) is used:
+
 \[
-H_{line}(s) = \frac{1/\mathrm{PSRR}_{linear}}{1 + s/\omega_{p,line}}
+H_{psrr}(s) = \left(\frac{1 + s/\omega_z}{1 + s/\omega_p}\right)^N
+\qquad\text{or}\qquad
+H_{psrr}(s) = \frac{1}{1 + s/\omega_p}\quad(\omega_z = 0)
+\]
+
+With optional thermal-DC / AC PSRR split (`line_psrr_split_hz > 0`):
+
+\[
+H_{line}(s) = \frac{k_{dc} - k_{psrr}}{1 + s/\omega_{split}} + k_{psrr}\,H_{psrr}(s),
 \qquad
 \mathrm{PSRR}(f) = -20\log_{10}|H_{line}(j\omega)|
 \]
@@ -43,22 +53,26 @@ H_{line}(s) = \frac{1/\mathrm{PSRR}_{linear}}{1 + s/\omega_{p,line}}
 ### Output impedance
 
 \[
-Z_{out}(s) = \frac{R_{out}}{1 + s/\omega_{p,load}}
+Z_{out}(s) = r_{dc0} + r_{ac,base}\,\bigl(H_z(s) - 1\bigr),
+\qquad
+H_z(s) = \frac{1 + s/\omega_{z,out}}{1 + s/\omega_{p,load}}
 \]
 
 ### Noise
 
 \[
 e_n(f) = \sqrt{e_{white}^2 + \frac{e_{flicker@1Hz}^2}{f^{E_F}}}
+\;\cdot\; \left|1 + \frac{G_{pk}(j f/f_0)}{1 - (f/f_0)^2 + j f/(Q f_0)}\right|
+\;\cdot\; \frac{1}{\sqrt{1 + (f/f_{lp})^2}}
 \]
 
-### Startup
+### Startup & dynamic EN/SHDN
 
 \[
-V_{out}(t) = V_{out,dc}(1 - e^{-t/\tau_{start}}) + V_{init}\,e^{-t/\tau_{start}}
+V_{out}(t) = V_{out,lim}\,\alpha(t) + V_{init}\,(1 - \alpha(t))
 \]
 
-Implementation: `src/vref_model/core.py`, `veriloga/configurable_vref.va`.
+Implementation: `src/vref_model/core.py`, `src/vref_model/shunt.py`, `veriloga/configurable_vref.va`, `veriloga/configurable_vref_ext.va`, `veriloga/configurable_vref_shunt.va`.
 
 ## Python API
 
@@ -77,11 +91,11 @@ noise = simulate_noise(cfg)
   docs/MODEL.md (equations)
         │
         ├── Python (src/vref_model/)
-        ├── ngspice (testbench/ngspice/*.cir)
-        └── Spectre (veriloga/configurable_vref.va)
+        ├── ngspice (src/vref_model/ngspice_engine.py, shunt_engines.py)
+        └── Spectre (veriloga/configurable_vref*.va + spectre_engine.py, shunt_engines.py)
         │
         ▼
   scripts/run_*.py  →  outputs/<engine>/
 ```
 
-Noise and PSRR on ngspice/Spectre use hybrid macromodel merge when native `.noise` through behavioral sources is limited (same caveat as opamp-model).
+All 11 benches execute natively across Python, ngspice (`wrdata`), and Cadence Spectre Verilog-A (`psfascii`) with **zero Python replay** and automatic `*ahdlSimDB*` cleanup.

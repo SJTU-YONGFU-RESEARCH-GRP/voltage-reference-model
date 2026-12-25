@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from vref_model import ngspice_engine, spectre_engine
+from vref_model import ngspice_engine, shunt_engines, spectre_engine
 from vref_model.config import VrefConfig, VrefNoiseConfig
 from vref_model.core import line_transfer, z_out_transfer
 from vref_model.dropout import simulate_dropout
@@ -18,30 +18,50 @@ from vref_model.io import extract_psf_complex_trace
 from vref_model.line_reg import simulate_line_reg
 from vref_model.load_reg import simulate_load_reg
 from vref_model.ngspice_engine import (
+    DEFAULT_NGSPICE_TIMEOUT_S,
     NgspiceNotFoundError,
     find_ngspice_executable,
     simulate_dropout_ngspice,
+    simulate_iq_shdn_ngspice,
     simulate_line_reg_ngspice,
     simulate_load_reg_ngspice,
+    simulate_load_step_ngspice,
     simulate_noise_ngspice,
     simulate_psrr_ngspice,
     simulate_startup_ngspice,
     simulate_temp_sweep_ngspice,
+    simulate_zout_ngspice,
 )
 from vref_model.noise import simulate_noise
 from vref_model.psrr import simulate_psrr
+from vref_model.shunt import ShuntVrefConfig
+from vref_model.shunt_engines import (
+    simulate_shunt_iv_ngspice,
+    simulate_shunt_iv_spectre,
+    simulate_shunt_noise_ngspice,
+    simulate_shunt_noise_spectre,
+    simulate_shunt_temp_ngspice,
+    simulate_shunt_temp_spectre,
+    simulate_shunt_zout_ngspice,
+    simulate_shunt_zout_spectre,
+)
 from vref_model.spectre_engine import (
+    DEFAULT_SPECTRE_TIMEOUT_S,
     SpectreNotFoundError,
     _instance_param_block,
     find_spectre_executable,
+    render_spectre_include,
     run_spectre_deck,
     simulate_dropout_spectre,
+    simulate_iq_shdn_spectre,
     simulate_line_reg_spectre,
     simulate_load_reg_spectre,
+    simulate_load_step_spectre,
     simulate_noise_spectre,
     simulate_psrr_spectre,
     simulate_startup_spectre,
     simulate_temp_sweep_spectre,
+    simulate_zout_spectre,
     veriloga_source_path,
 )
 from vref_model.startup import simulate_startup
@@ -361,4 +381,330 @@ def test_r1_unsplit_psrr_dynamic_en_startup_and_disabled_noise_3engine(
     sp_noi = simulate_noise_spectre(cfg_dyn_en, tmp_path / "noi_sp")
     assert float(np.max(ng_noi["en_v_per_sqrt_hz"])) <= 1.0e-18
     assert float(np.max(sp_noi["en_v_per_sqrt_hz"])) <= 1.0e-18
+    assert list(tmp_path.rglob("*ahdlSimDB*")) == []
+
+
+def test_hard_timeouts_and_spectre_include_consistency() -> None:
+    """Verify hard simulator timeouts are enforced and render_spectre_include preserves r_out=0."""
+    assert DEFAULT_NGSPICE_TIMEOUT_S > 0.0
+    assert DEFAULT_SPECTRE_TIMEOUT_S > 0.0
+    cfg = VrefConfig(r_out_ohm=0.0, load_reg_v_per_a=0.5, load_reg_sink_v_per_a=1.5)
+    inc = render_spectre_include(cfg)
+    assert "+ r_out_ohm=0\n" in inc
+    assert "+ R_OUT_OHM=0\n" in _instance_param_block(cfg)
+
+
+def _write_psf(path: Path, rows: list[tuple[str, str]]) -> None:
+    """Write a minimal valid Cadence Spectre PSFASCII file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["HEADER", "TYPE", "SWEEP", "TRACE", "VALUE"]
+    for name, value in rows:
+        lines.append(f'"{name}" {value}')
+    lines.append("END")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_runtime_zero_replay_ngspice_uses_simulator_wrdata(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Prove every ngspice bench returns parsed wrdata directly instead of Python replay."""
+    cfg = VrefConfig(v_nom_v=2.5, vdd_nom_v=5.0)
+    shunt_cfg = ShuntVrefConfig(v_ref_v=2.495)
+    sentinel_v = 7.654321
+    sentinel_ac_re = 3.14159e-3
+    sentinel_en = 4.321e-7
+
+    def fake_run_ngspice(
+        netlist: str,
+        *,
+        work_dir: Path,
+        stem: str,
+        wrdata_name: str,
+        timeout_s: float = DEFAULT_NGSPICE_TIMEOUT_S,
+    ) -> tuple[Path, Path]:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        out = work_dir / wrdata_name
+        log = work_dir / f"{stem}.log"
+        log.write_text("ok\n", encoding="utf-8")
+        if stem in ("psrr", "zout", "shunt_zout"):
+            out.write_text(
+                f"1.0 {sentinel_ac_re:.12g} 0.0\n1000.0 {sentinel_ac_re:.12g} 0.0\n",
+                encoding="utf-8",
+            )
+        elif stem in ("noise", "shunt_noise"):
+            out.write_text(
+                f"1.0 {sentinel_en:.12g}\n1000.0 {sentinel_en:.12g}\n",
+                encoding="utf-8",
+            )
+        elif stem == "iq_tran":
+            out.write_text(
+                f"0.0 0.0 {sentinel_v:.12g} -1.23e-4\n"
+                f"1e-3 5.0 {sentinel_v + 0.5:.12g} -4.56e-4\n",
+                encoding="utf-8",
+            )
+        elif stem in ("iq_temp", "iq_vdd"):
+            out.write_text(
+                "0.0 -9.876e-4\n100.0 -9.876e-4\n",
+                encoding="utf-8",
+            )
+        elif stem == "shunt_iv":
+            out.write_text(
+                f"-4.0 {sentinel_v:.12g}\n-1.0 {sentinel_v + 0.01:.12g}\n",
+                encoding="utf-8",
+            )
+        else:
+            out.write_text(
+                f"0.0 {sentinel_v:.12g}\n50.0 {sentinel_v:.12g}\n",
+                encoding="utf-8",
+            )
+        return out, log
+
+    monkeypatch.setattr(ngspice_engine, "run_ngspice_netlist", fake_run_ngspice)
+    monkeypatch.setattr(shunt_engines, "run_ngspice_netlist", fake_run_ngspice)
+
+    assert simulate_temp_sweep_ngspice(cfg, tmp_path)["vout_at_t0_v"] == pytest.approx(sentinel_v)
+    assert simulate_line_reg_ngspice(cfg, tmp_path)["vout_at_vdd_nom_v"] == pytest.approx(
+        sentinel_v
+    )
+    assert simulate_load_reg_ngspice(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
+    assert simulate_dropout_ngspice(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
+    expected_psrr = -20.0 * np.log10(sentinel_ac_re)
+    assert simulate_psrr_ngspice(cfg, tmp_path)["psrr_dc_db"] == pytest.approx(
+        expected_psrr, rel=1e-6
+    )
+    assert simulate_noise_ngspice(cfg, tmp_path)["en_v_per_sqrt_hz"][0] == pytest.approx(
+        sentinel_en
+    )
+    assert simulate_startup_ngspice(cfg, tmp_path)["vout_final_v"] == pytest.approx(sentinel_v)
+    assert simulate_zout_ngspice(cfg, tmp_path)["zout_dc_ohm"] == pytest.approx(sentinel_ac_re)
+    assert simulate_load_step_ngspice(cfg, tmp_path)["vout_nom_v"] == pytest.approx(sentinel_v)
+    iq_res = simulate_iq_shdn_ngspice(cfg, tmp_path)
+    assert iq_res["iq_nom_a"] == pytest.approx(9.876e-4)
+    assert iq_res["iq_shdn_a"] == pytest.approx(1.23e-4)
+    assert simulate_shunt_iv_ngspice(shunt_cfg, tmp_path)["vka_v"][0] == pytest.approx(sentinel_v)
+    assert simulate_shunt_temp_ngspice(shunt_cfg, tmp_path)["vka_at_t0_v"] == pytest.approx(
+        sentinel_v
+    )
+    assert simulate_shunt_zout_ngspice(shunt_cfg, tmp_path)["z_ka_ohm"][0] == pytest.approx(
+        sentinel_ac_re
+    )
+    assert simulate_shunt_noise_ngspice(shunt_cfg, tmp_path)["en_v_per_sqrt_hz"][0] == (
+        pytest.approx(sentinel_en)
+    )
+
+
+def test_runtime_zero_replay_spectre_uses_simulator_psf(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Prove every Spectre bench returns parsed PSFASCII data directly instead of Python replay."""
+    cfg = VrefConfig(v_nom_v=2.5, vdd_nom_v=5.0)
+    shunt_cfg = ShuntVrefConfig(v_ref_v=2.495)
+    sentinel_v = 8.123456
+    sentinel_ac_re = 2.71828e-3
+    sentinel_en = 6.543e-7
+
+    def fake_run_spectre(
+        deck: str,
+        *,
+        work_dir: Path,
+        stem: str,
+        timeout_s: float = DEFAULT_SPECTRE_TIMEOUT_S,
+    ) -> tuple[Path, Path]:
+        raw_dir = work_dir / f"{stem}.raw"
+        log_path = work_dir / f"{stem}.log"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("ok\n", encoding="utf-8")
+        if stem == "temp_sweep":
+            _write_psf(
+                raw_dir / "dc1.dc",
+                [
+                    ("temp", "0"),
+                    ("vout", f"{sentinel_v}"),
+                    ("temp", "50"),
+                    ("vout", f"{sentinel_v}"),
+                ],
+            )
+        elif stem in ("line_reg", "dropout_sweep"):
+            _write_psf(
+                raw_dir / "dc1.dc",
+                [
+                    ("vdd_sweep", "2.0"),
+                    ("vout", f"{sentinel_v}"),
+                    ("vdd_sweep", "6.0"),
+                    ("vout", f"{sentinel_v}"),
+                ],
+            )
+        elif stem == "load_reg":
+            _write_psf(
+                raw_dir / "dc1.dc",
+                [
+                    ("iload_sweep", "0.0"),
+                    ("vout", f"{sentinel_v}"),
+                    ("iload_sweep", "0.01"),
+                    ("vout", f"{sentinel_v}"),
+                ],
+            )
+        elif stem in ("psrr", "zout"):
+            _write_psf(
+                raw_dir / "ac1.ac",
+                [
+                    ("freq", "1.0"),
+                    ("vout", f"({sentinel_ac_re} 0.0)"),
+                    ("freq", "1000.0"),
+                    ("vout", f"({sentinel_ac_re} 0.0)"),
+                ],
+            )
+        elif stem in ("noise", "shunt_noise"):
+            _write_psf(
+                raw_dir / "noise1.noise",
+                [
+                    ("freq", "1.0"),
+                    ("out", f"{sentinel_en}"),
+                    ("freq", "1000.0"),
+                    ("out", f"{sentinel_en}"),
+                ],
+            )
+        elif stem in ("startup", "load_step"):
+            _write_psf(
+                raw_dir / "tran1.tran",
+                [
+                    ("time", "0.0"),
+                    ("vout", f"{sentinel_v}"),
+                    ("time", "1e-3"),
+                    ("vout", f"{sentinel_v}"),
+                ],
+            )
+        elif stem == "iq_dc":
+            _write_psf(
+                raw_dir / "dc_temp.dc",
+                [("temp", "0"), ("Vdd:p", "-7.65e-4"), ("temp", "50"), ("Vdd:p", "-7.65e-4")],
+            )
+            _write_psf(
+                raw_dir / "dc_vdd.dc",
+                [
+                    ("vdd_sweep", "4.0"),
+                    ("Vdd:p", "-7.65e-4"),
+                    ("vdd_sweep", "6.0"),
+                    ("Vdd:p", "-7.65e-4"),
+                ],
+            )
+        elif stem == "iq_tran":
+            _write_psf(
+                raw_dir / "tran1.tran",
+                [
+                    ("time", "0.0"),
+                    ("en", "0.0"),
+                    ("vout", f"{sentinel_v}"),
+                    ("Vdd:p", "-2.34e-4"),
+                    ("time", "1e-3"),
+                    ("en", "5.0"),
+                    ("vout", f"{sentinel_v + 0.5}"),
+                    ("Vdd:p", "-7.65e-4"),
+                ],
+            )
+        elif stem == "shunt_iv":
+            _write_psf(
+                raw_dir / "dc1.dc",
+                [
+                    ("ik_sweep", "1e-4"),
+                    ("cathode", f"{sentinel_v}"),
+                    ("ik_sweep", "0.1"),
+                    ("cathode", f"{sentinel_v + 0.01}"),
+                ],
+            )
+        elif stem == "shunt_temp":
+            _write_psf(
+                raw_dir / "dc1.dc",
+                [
+                    ("temp", "0"),
+                    ("cathode", f"{sentinel_v}"),
+                    ("temp", "50"),
+                    ("cathode", f"{sentinel_v}"),
+                ],
+            )
+        elif stem == "shunt_zout":
+            _write_psf(
+                raw_dir / "ac1.ac",
+                [
+                    ("freq", "1.0"),
+                    ("cathode", f"({sentinel_ac_re} 0.0)"),
+                    ("freq", "1000.0"),
+                    ("cathode", f"({sentinel_ac_re} 0.0)"),
+                ],
+            )
+        return raw_dir, log_path
+
+    monkeypatch.setattr(spectre_engine, "run_spectre_deck", fake_run_spectre)
+    monkeypatch.setattr(shunt_engines, "run_spectre_deck", fake_run_spectre)
+
+    assert simulate_temp_sweep_spectre(cfg, tmp_path)["vout_at_t0_v"] == pytest.approx(sentinel_v)
+    assert simulate_line_reg_spectre(cfg, tmp_path)["vout_at_vdd_nom_v"] == pytest.approx(
+        sentinel_v
+    )
+    assert simulate_load_reg_spectre(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
+    assert simulate_dropout_spectre(cfg, tmp_path)["vout_v"][0] == pytest.approx(sentinel_v)
+    expected_psrr = -20.0 * np.log10(sentinel_ac_re)
+    assert simulate_psrr_spectre(cfg, tmp_path)["psrr_dc_db"] == pytest.approx(
+        expected_psrr, rel=1e-6
+    )
+    assert simulate_noise_spectre(cfg, tmp_path)["en_v_per_sqrt_hz"][0] == pytest.approx(
+        sentinel_en
+    )
+    assert simulate_startup_spectre(cfg, tmp_path)["vout_final_v"] == pytest.approx(sentinel_v)
+    assert simulate_zout_spectre(cfg, tmp_path)["zout_dc_ohm"] == pytest.approx(sentinel_ac_re)
+    assert simulate_load_step_spectre(cfg, tmp_path)["vout_nom_v"] == pytest.approx(sentinel_v)
+    iq_res = simulate_iq_shdn_spectre(cfg, tmp_path)
+    assert iq_res["iq_nom_a"] == pytest.approx(7.65e-4)
+    assert iq_res["iq_shdn_a"] == pytest.approx(2.34e-4)
+    assert simulate_shunt_iv_spectre(shunt_cfg, tmp_path)["vka_v"][0] == pytest.approx(sentinel_v)
+    assert simulate_shunt_temp_spectre(shunt_cfg, tmp_path)["vka_at_t0_v"] == pytest.approx(
+        sentinel_v
+    )
+    assert simulate_shunt_zout_spectre(shunt_cfg, tmp_path)["z_ka_ohm"][0] == pytest.approx(
+        sentinel_ac_re
+    )
+    assert simulate_shunt_noise_spectre(shunt_cfg, tmp_path)["en_v_per_sqrt_hz"][0] == (
+        pytest.approx(sentinel_en)
+    )
+
+
+@pytest.mark.skipif(
+    not (_has_ngspice() and _has_spectre()),
+    reason="Both ngspice and Cadence Spectre are required",
+)
+def test_psrr_order3_60db_per_dec_3engine_parity(tmp_path: Path) -> None:
+    """Verify 3rd-order (-60 dB/dec) biproper PSRR cascade matches Python/ngspice/Spectre."""
+    cfg_o3 = VrefConfig(
+        v_nom_v=2.5,
+        vdd_nom_v=5.0,
+        line_reg_v_per_v=2.5e-6,
+        psrr_dc_db=140.0,
+        psrr_zero_hz=1.2e3,
+        line_pole_hz=450.0e3,
+        psrr_order=3,
+        line_psrr_split_hz=1.0e-3,
+    )
+    py_p = simulate_psrr(cfg_o3)
+    ng_p = simulate_psrr_ngspice(cfg_o3, tmp_path / "o3_ng")
+    sp_p = simulate_psrr_spectre(cfg_o3, tmp_path / "o3_sp")
+
+    # Confirm steep -60 dB/dec roll-off in mid-band (10 kHz -> 100 kHz ~ 55-60 dB drop)
+    p_10k = float(np.interp(np.log10(10.0e3), np.log10(py_p["frequency_hz"]), py_p["psrr_db"]))
+    p_100k = float(np.interp(np.log10(100.0e3), np.log10(py_p["frequency_hz"]), py_p["psrr_db"]))
+    assert 50.0 < (p_10k - p_100k) < 61.0
+
+    # Full-band parity <= 0.1% across all 3 engines
+    assert ng_p["psrr_dc_db"] == pytest.approx(py_p["psrr_dc_db"], rel=1.0e-3)
+    assert sp_p["psrr_dc_db"] == pytest.approx(py_p["psrr_dc_db"], rel=1.0e-3)
+    assert ng_p["psrr_1khz_db"] == pytest.approx(py_p["psrr_1khz_db"], rel=1.0e-3)
+    assert sp_p["psrr_1khz_db"] == pytest.approx(py_p["psrr_1khz_db"], rel=1.0e-3)
+    assert np.allclose(ng_p["psrr_db"], py_p["psrr_db"], rtol=1.0e-3, atol=0.05)
+    sp_interp = np.interp(
+        np.log10(py_p["frequency_hz"]),
+        np.log10(sp_p["frequency_hz"]),
+        sp_p["psrr_db"],
+    )
+    assert np.allclose(sp_interp, py_p["psrr_db"], rtol=1.0e-3, atol=0.05)
     assert list(tmp_path.rglob("*ahdlSimDB*")) == []

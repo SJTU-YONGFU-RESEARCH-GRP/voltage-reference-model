@@ -1,6 +1,6 @@
 # voltage-reference-model — simulation report
 
-- **Generated:** 2026-12-23 18:14:01 UTC
+- **Generated:** 2026-12-25 11:41:04 UTC
 - **Output root:** `/projects/linminwei/datasheet-lab/models/voltage-reference-model/outputs`
 - **Reference engine:** `python`
 
@@ -55,3 +55,7 @@
 ![IQ and dynamic EN/SHDN](python/iq_shdn.svg)
 
 *IQ and dynamic EN/SHDN*
+
+![Shunt cathode I-V](python/shunt_iv.svg)
+
+*Shunt cathode I-V*

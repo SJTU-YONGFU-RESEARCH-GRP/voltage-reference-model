@@ -1,6 +1,6 @@
 # Shunt Cathode I-V Characterization
 
-- **Generated:** 2026-12-23 18:13:59 UTC
+- **Generated:** 2026-12-25 11:41:01 UTC
 - **Engine:** Cadence Spectre
 
 ## Metrics

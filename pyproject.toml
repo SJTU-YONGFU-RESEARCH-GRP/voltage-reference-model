@@ -1,6 +1,6 @@
 [project]
 name = "vref-model"
-version = "1.0.1"
+version = "1.0.2"
 description = "Configurable voltage reference behavioral models with Python, ngspice, and Spectre"
 requires-python = ">=3.10"
 dependencies = [

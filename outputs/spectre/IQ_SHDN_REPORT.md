@@ -1,6 +1,6 @@
 # IQ and Dynamic EN/SHDN
 
-- **Generated:** 2026-12-23 18:13:51 UTC
+- **Generated:** 2026-12-25 11:40:52 UTC
 - **Engine:** Cadence Spectre
 
 ## Metrics

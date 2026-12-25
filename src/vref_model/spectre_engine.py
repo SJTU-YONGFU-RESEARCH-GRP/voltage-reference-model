@@ -166,7 +166,7 @@ def render_spectre_include(cfg: VrefConfig) -> str:
 + iq_tc_a_per_c={_fmt(cfg.iq_tc_a_per_c)}
 + iq_vdd_a_per_v={_fmt(cfg.iq_vdd_a_per_v)}
 + iq_shdn_a={_fmt(cfg.iq_shdn_a)}
-+ r_out_ohm={_fmt(cfg.effective_r_out_ohm())}
++ r_out_ohm={_fmt(cfg.r_out_ohm)}
 + load_pole_hz={_fmt(cfg.load_pole_hz)}
 + z_out_zero_hz={_fmt(cfg.z_out_zero_hz)}
 + vdd_nom_v={_fmt(cfg.vdd_nom_v)}

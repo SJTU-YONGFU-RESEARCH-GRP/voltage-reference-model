@@ -1,6 +1,6 @@
 # Temperature Coefficient
 
-- **Generated:** 2026-12-23 18:11:59 UTC
+- **Generated:** 2026-12-25 11:38:49 UTC
 - **Engine:** Cadence Spectre
 
 ## Metrics

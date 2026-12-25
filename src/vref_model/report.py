@@ -23,6 +23,7 @@ BENCH_FIGURES: tuple[tuple[str, str], ...] = (
     ("zout.svg", "Output impedance"),
     ("load_step.svg", "Load-step transient"),
     ("iq_shdn.svg", "IQ and dynamic EN/SHDN"),
+    ("shunt_iv.svg", "Shunt cathode I-V"),
 )
 
 METRIC_SECTIONS: tuple[str, ...] = (
@@ -36,6 +37,7 @@ METRIC_SECTIONS: tuple[str, ...] = (
     "zout",
     "load_step",
     "iq_shdn",
+    "shunt_iv",
 )
 
 

@@ -1,6 +1,6 @@
 # Output Impedance
 
-- **Generated:** 2026-12-23 18:11:42 UTC
+- **Generated:** 2026-12-25 11:38:27 UTC
 - **Engine:** ngspice
 
 ## Metrics

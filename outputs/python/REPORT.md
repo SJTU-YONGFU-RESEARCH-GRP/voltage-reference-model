@@ -1,7 +1,7 @@
 # voltage-reference-model — Python macromodel
 
 - **Engine:** `python`
-- **Generated:** 2026-12-23 18:11:29 UTC
+- **Generated:** 2026-12-25 11:38:10 UTC
 - **Output directory:** `python/`
 
 ## Bench reports
@@ -59,6 +59,10 @@
 ![IQ and dynamic EN/SHDN](iq_shdn.svg)
 
 *IQ and dynamic EN/SHDN*
+
+![Shunt cathode I-V](shunt_iv.svg)
+
+*Shunt cathode I-V*
 
 ## Cross-engine comparison
 
@@ -160,6 +164,15 @@ Peer spread across simulation engines is summarized in [COMPARE_REPORT.md](../CO
 | `source` | python |
 | `t_off_s` | 4.59941e-05 |
 | `t_on_s` | 0.000115226 |
+
+### Shunt Iv
+
+| Metric | Value |
+| --- | --- |
+| `source` | python |
+| `vka_at_10ma_v` | 2.49715 |
+| `vka_knee_v` | 2.49504 |
+| `z_ka_dc_ohm` | 0.218796 |
 
 ## Data files
 

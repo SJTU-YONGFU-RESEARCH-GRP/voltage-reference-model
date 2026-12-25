@@ -1,6 +1,6 @@
 # IQ and Dynamic EN/SHDN
 
-- **Generated:** 2026-12-23 18:11:45 UTC
+- **Generated:** 2026-12-25 11:38:33 UTC
 - **Engine:** ngspice
 
 ## Metrics

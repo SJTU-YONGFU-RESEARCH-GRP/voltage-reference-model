@@ -51,7 +51,7 @@
   "load_step": {
     "undershoot_v": 0.0024999999999999467,
     "overshoot_v": 0.0,
-    "t_recover_s": 2.818434338771281e-06,
+    "t_recover_s": 2.8184333926549182e-06,
     "i_step_a": 0.005,
     "c_load_f": 1e-06,
     "r_esr_ohm": 0.2,

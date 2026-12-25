@@ -87,7 +87,7 @@ run_engine() {
             fi
         fi
     done
-    "${PYTHON}" scripts/write_engine_report.py --output-dir "${out}" --simulator "${engine}" --output-root "${OUTPUT_ROOT}" || true
+    "${PYTHON}" scripts/write_engine_report.py --output-dir "${out}" --simulator "${engine}" --output-root "${OUTPUT_ROOT}"
 }
 
 for engine in python ngspice spectre; do
@@ -96,5 +96,8 @@ done
 
 echo "=== Engine comparison ==="
 "${PYTHON}" scripts/compare_engines.py --output-root "${OUTPUT_ROOT}" --check-parity
+
+echo "=== Overlay plots ==="
+"${PYTHON}" scripts/plot_overlay.py
 
 echo "Done. See ${OUTPUT_ROOT}/REPORT.md and ${OUTPUT_ROOT}/COMPARE_REPORT.md"
